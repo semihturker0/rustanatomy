@@ -17,13 +17,13 @@ Her faz sonunda çalışan bir şey olur. Durum: taslak.
   sistem içinde tek hata eşiği. Sonuç: **55 MB, 3,03 M üçgen, en büyük dosya 9,3 MB**;
   ortalama sapma ≤ 0,15 mm; hacim değişimi ortanca %0,65, %95'lik %4,9
 
-Faz 1 bitti (6 Ara 2026). Görsel kontrol yapılmadı: Faz 2'de ilk iş.
+Faz 1 bitti (6 Ara 2026). İskelet tarayıcıda doğru göründü (Faz 2).
 
 ## Faz 2 - Görüntüleyici (MVP; görsel kontrol web üzerinden)
-- [x] Bevy 0.20.1 + bevy_egui 0.43.1, `skeletal.glb` yükle (derleniyor; görsel kontrol bekliyor)
+- [x] Bevy 0.20.1 + bevy_egui 0.43.1, `skeletal.glb` yükle (tarayıcıda görüldü, 6 Ara 2026)
 - [x] orbit kamera (fare + dokunmatik, `camera.rs`; tarayıcıda denenmedi)
 - [x] web derlemesi: trunk, `wasm-release` profili; wasm 27 MB (sıkıştırmasız)
-- [ ] tıkla -> parça adı (en/ja/tr), vurgula
+- [x] tıkla -> parça adı (en/ja/tr, eksik çeviri işaretli), vurgula, "Odakla" (`picking.rs`, `data.rs`; tarayıcıda denenmedi)
 - [ ] izole et, X-ray (yarı saydam)
 
 ## Faz 3 - Terimler ve arama

@@ -4,11 +4,15 @@
 //! Varlıklar `anatomy-prep` çıktısıdır: <workspace>/assets/models/<sistem>.glb (bkz. docs/mimari.md).
 
 mod camera;
+mod data;
+mod picking;
 
 use anatomy_core::{Lang, System};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use camera::{OrbitCamera, OrbitCameraPlugin};
+use data::{DataPlugin, Parts, Terms};
+use picking::{Selection, SelectionPlugin};
 
 /// Masaüstünde workspace kökündeki assets/; web'de sayfanın yanındaki assets/.
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,7 +41,13 @@ fn main() {
                     ..default()
                 }),
         )
-        .add_plugins((EguiPlugin::default(), OrbitCameraPlugin))
+        .add_plugins((
+            EguiPlugin::default(),
+            OrbitCameraPlugin,
+            DataPlugin,
+            SelectionPlugin,
+        ))
+        .insert_resource(UiLang(Lang::En))
         .insert_resource(ClearColor(Color::srgb(0.12, 0.13, 0.15)))
         .insert_resource(GlobalAmbientLight {
             brightness: 300.0,
@@ -76,21 +86,79 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     ));
 }
 
-fn side_panel(mut contexts: EguiContexts) -> Result {
+/// Seçili arayüz/terim dili.
+#[derive(Resource)]
+struct UiLang(Lang);
+
+fn lang_label(l: Lang) -> &'static str {
+    match l {
+        Lang::En => "English",
+        Lang::Ja => "日本語",
+        Lang::Tr => "Türkçe",
+    }
+}
+
+fn side_panel(
+    mut contexts: EguiContexts,
+    mut lang: ResMut<UiLang>,
+    mut selection: ResMut<Selection>,
+    parts: Res<Parts>,
+    terms: Res<Terms>,
+    mut cams: Query<&mut OrbitCamera>,
+) -> Result {
     // Köşeye sabit, katlanabilir pencere: telefonda modeli kapatmasın diye katlanabilir.
     egui::Window::new("rustanatomy")
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
         .resizable(false)
+        .default_width(260.0)
         .show(contexts.ctx_mut()?, |ui| {
-            ui.label(format!(
-                "diller: {}",
-                Lang::ALL.map(|l| l.code()).join(" / ")
-            ));
+            ui.horizontal(|ui| {
+                for l in Lang::ALL {
+                    ui.selectable_value(&mut lang.0, l, lang_label(l));
+                }
+            });
             ui.separator();
-            ui.label(
-                "Sol sürükle: döndür\nSağ sürükle: kaydır\nTekerlek / iki parmak: yakınlaştır",
-            );
+
+            match selection.0.clone() {
+                None => {
+                    ui.label("Bir parçaya tıkla.");
+                }
+                Some(fma) => {
+                    let (name, missing) = terms.name(&fma, lang.0);
+                    ui.heading(name);
+                    if missing {
+                        ui.small("(bu dilde çeviri yok, İngilizce gösteriliyor)");
+                    }
+                    if let Some(p) = parts.0.get(&fma) {
+                        ui.label(format!("sistem: {}", p.system));
+                        if let Some(parent) = &p.parent {
+                            ui.label(format!("üst yapı: {}", terms.name(parent, lang.0).0));
+                        }
+                    }
+                    ui.small(format!(
+                        "{fma} · {} OBJ",
+                        parts.0.get(&fma).map_or(0, |p| p.files.len())
+                    ));
+                    ui.horizontal(|ui| {
+                        if let Some(p) = parts.0.get(&fma) {
+                            if ui.button("Odakla").clicked() {
+                                if let Ok(mut cam) = cams.single_mut() {
+                                    let (min, max) = (Vec3::from(p.min), Vec3::from(p.max));
+                                    cam.target = (min + max) / 2.0;
+                                    // Kutunun en uzun kenarı ekranı rahat dolduracak kadar uzaklık.
+                                    cam.distance = ((max - min).max_element() * 2.5).max(0.08);
+                                }
+                            }
+                        }
+                        if ui.button("Seçimi kaldır (Esc)").clicked() {
+                            selection.0 = None;
+                        }
+                    });
+                }
+            }
+
             ui.separator();
+            ui.small("Sol sürükle: döndür · Sağ: kaydır · Tekerlek / iki parmak: yakınlaştır");
             ui.small("BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)");
         });
     Ok(())

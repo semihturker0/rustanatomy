@@ -27,13 +27,18 @@ const PAN_SPEED: f32 = 0.0012; // mesafe başına / piksel
 const MIN_DISTANCE: f32 = 0.05;
 const MAX_DISTANCE: f32 = 8.0;
 
+/// Son basıştan beri işaretçinin kat ettiği yol (piksel). Seçim, sürüklemeyi tıklama saymasın diye bakar.
+#[derive(Resource, Default)]
+pub struct DragDistance(pub f32);
+
 pub struct OrbitCameraPlugin;
 
 impl Plugin for OrbitCameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<DragDistance>().add_systems(
             Update,
             (
+                track_drag,
                 orbit_input.run_if(not(egui_wants_any_pointer_input)),
                 apply_transform,
             )
@@ -102,4 +107,19 @@ fn apply_transform(mut cams: Query<(&OrbitCamera, &mut Transform), Changed<Orbit
         *transform = Transform::from_translation(cam.target + rot * Vec3::Z * cam.distance)
             .looking_at(cam.target, Vec3::Y);
     }
+}
+
+fn track_drag(
+    motion: Res<AccumulatedMouseMotion>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    mut drag: ResMut<DragDistance>,
+) {
+    if buttons.get_just_pressed().next().is_some() || touches.iter_just_pressed().next().is_some() {
+        drag.0 = 0.0;
+    }
+    if buttons.get_pressed().next().is_some() {
+        drag.0 += motion.delta.length();
+    }
+    drag.0 += touches.iter().map(|t| t.delta().length()).sum::<f32>();
 }
