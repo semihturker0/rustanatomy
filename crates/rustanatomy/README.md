@@ -1,22 +1,22 @@
 # rustanatomy (uygulama)
 
-Bağımlılıklar bilerek eklenmedi: Bevy her sürümde API'yi değiştiriyor ve `bevy_egui`
-belirli bir Bevy sürümüne bağlı. Sürümü kafadan yazmak yerine:
+Bevy 0.20.1 + bevy_egui 0.43.1 (bevy_egui destek tablosuna göre birlikte seçildi; sürümler sabit,
+yükseltme ayrı iş). Ses ve gamepad özellikleri kapalı.
 
-1. `bevy_egui` README'sindeki uyumluluk tablosundan Bevy sürümünü seç.
-2. `cargo add -p rustanatomy bevy@<sürüm> bevy_egui@<uyumlu sürüm>`
-3. Sürümü sabit tut; yükseltmeyi ayrı bir iş olarak yap.
+Önce varlıkları üret: `cargo run --release -p anatomy-prep -- data/raw assets` (workspace kökünden).
 
-Plan edilen modüller (`src/`):
+```bash
+cargo run -p rustanatomy        # masaüstü; varlıklar <workspace>/assets
+trunk serve                     # bu klasörden; web, http://localhost:8080 (assets/ dist'e kopyalanır)
+```
 
 | Dosya | İş |
 |---|---|
-| `main.rs` | uygulama kurulumu, eklentiler |
-| `camera.rs` | orbit / pan / zoom, parçaya odaklanma |
-| `loader.rs` | `parts.json`, `terms.json`, sistem .glb'lerini tembel yükleme |
-| `picking.rs` | tıklanan parçayı bulma, vurgulama, izole et, X-ray |
-| `ui/` | egui: dil seçimi, arama, katman ağacı, bilgi kartı, Hakkında (atıflar) |
-| `quiz.rs` | sınav modları |
-| `i18n/{en,ja,tr}.toml` | arayüz metinleri |
+| `main.rs` | uygulama kurulumu, ışık, glb yükleme, egui paneli |
+| `camera.rs` | orbit kamera: fare (sol döndür, sağ kaydır, tekerlek) + dokunmatik (1 parmak döndür, 2 parmak yakınlaştır/kaydır) |
+| `index.html` | trunk giriş sayfası (canvas `#bevy`) |
+
+Planlanan: `loader.rs` (parts.json, terms.json, tembel sistem yükleme), `picking.rs` (tıkla, vurgula,
+izole et, X-ray), `ui/` (dil, arama, katmanlar, bilgi kartı, Hakkında), `quiz.rs`, `i18n/`.
 
 Japonca için CJK destekli font gerekir (egui varsayılan fontu Japonca göstermez).

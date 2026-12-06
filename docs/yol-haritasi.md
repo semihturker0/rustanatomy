@@ -19,9 +19,10 @@ Her faz sonunda çalışan bir şey olur. Durum: taslak.
 
 Faz 1 bitti (6 Ara 2026). Görsel kontrol yapılmadı: Faz 2'de ilk iş.
 
-## Faz 2 - Görüntüleyici (MVP, masaüstü)
-- [ ] Bevy + egui, `skeletal.glb` yükle
-- [ ] orbit kamera (fare + dokunmatik)
+## Faz 2 - Görüntüleyici (MVP; görsel kontrol web üzerinden)
+- [x] Bevy 0.20.1 + bevy_egui 0.43.1, `skeletal.glb` yükle (derleniyor; görsel kontrol bekliyor)
+- [x] orbit kamera (fare + dokunmatik, `camera.rs`; tarayıcıda denenmedi)
+- [x] web derlemesi: trunk, `wasm-release` profili; wasm 27 MB (sıkıştırmasız)
 - [ ] tıkla -> parça adı (en/ja/tr), vurgula
 - [ ] izole et, X-ray (yarı saydam)
 

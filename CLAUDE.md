@@ -22,11 +22,18 @@ Hedef: tarayıcıda ve eski cihazlarda hafif, hızlı; öğrenciye yönelik.
 - Her faz sonunda dur, özet ver, `docs/yol-haritasi.md` güncelle.
 
 ## Komutlar
-- `cargo test` · `bash scripts/fetch-data.sh` · `cargo run --release -p anatomy-prep -- data/raw assets` (~1 dk) · `cargo run -p rustanatomy`
+- `cargo test` · `bash scripts/fetch-data.sh` · `cargo run --release -p anatomy-prep -- data/raw assets` (~1 dk)
+- Görüntüleyici: `cargo run -p rustanatomy` (masaüstü) · `cd crates/rustanatomy && trunk serve` (web, 8080)
 
 ## Durum (6 Ara 2026)
 Faz 1 bitti: `anatomy-prep` 12 sistem .glb (toplam 55 MB, en büyük 9,3 MB) + parts.json + terms.json üretiyor.
 Sistem ataması `element_parts`'tan (inclusion ağacından değil); kökler `systems.rs`'te, öncelik sıralı.
 Sadeleştirme saf Rust (`simplify.rs`, QEM); kullanıcı kararı: harici C/C++ (meshopt) yok.
-Sıradaki: Faz 2 (bevy + bevy_egui sürüm seçimi önce). glb'ler henüz görsel olarak kontrol edilmedi.
-`anatomy-core::Part` henüz parts.json ile eşlenmedi (Faz 2'de yükleyiciyle birlikte).
+Faz 2 sürüyor: bevy 0.20.1 + bevy_egui 0.43.1 (sabit; yükseltme ayrı iş), ses/gamepad kapalı.
+Kendi orbit kameramız (`camera.rs`, fare + dokunmatik); bevy'nin pan_orbit_camera'sı dokunmatik desteklemiyor.
+Geliştirme sunucusunda ekran/GPU yok: görsel kontrol web (trunk) üzerinden, kullanıcının tarayıcısında.
+`anatomy-core::Part` henüz parts.json ile eşlenmedi (yükleyiciyle birlikte).
+
+## Git
+Depo public (github.com/semihturker0/rustanatomy). Commit yazarı kullanıcı; Co-Authored-By satırı yok.
+Sunucu yolları, kişisel bilgi, ham veri ve assets/ depoya girmez.

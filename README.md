@@ -4,7 +4,8 @@ Açık lisanslı insan anatomisi modellerini (öncelik: BodyParts3D, CC BY 4.0) 
 hızlı ve çok platformlu bir 3D atlasa dönüştüren Rust projesi.
 Arayüz dilleri: **İngilizce, Japonca, Türkçe**.
 
-Durum: taslak (6 Aralık 2026). Kod yazılmadı, veri indirilmedi.
+Durum (Aralık 2026): veri hazırlama hattı çalışıyor (Faz 1); görüntüleyici yapım aşamasında (Faz 2).
+Ayrıntı: `docs/yol-haritasi.md`.
 
 ## Neden
 
@@ -36,15 +37,23 @@ rustanatomy/
 ## Başlangıç
 
 ```bash
-bash scripts/fetch-data.sh          # ~200 MB indirir (BodyParts3D 4.0)
-cargo run -p anatomy-prep -- data/raw assets
-cargo run -p rustanatomy
+bash scripts/fetch-data.sh                              # ~145 MB indirir (BodyParts3D 4.0)
+cargo run --release -p anatomy-prep -- data/raw assets  # assets/: 12 sistem .glb (~55 MB) + JSON
+cargo run -p rustanatomy                                # masaüstü görüntüleyici
 ```
 
-Uygulamanın bağımlılıkları henüz eklenmedi; bkz. `crates/rustanatomy/README.md`.
+Tarayıcıda (WebAssembly):
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install --locked trunk
+cd crates/rustanatomy && trunk serve                    # http://localhost:8080
+```
+
+Linux masaüstünde X11 geliştirme kütüphaneleri gerekir (bkz. bevy ve bevy_egui belgeleri).
 
 ## Lisans
 
-- Kaynak kod: MIT OR Apache-2.0 (öneri; karar senin).
+- Kaynak kod: [MIT](LICENSE-MIT) veya [Apache-2.0](LICENSE-APACHE), hangisini isterseniz.
 - 3D veri: her kaynağın kendi lisansı; atıflar `docs/lisans-atif.md` içinde ve
   uygulamanın "Hakkında" ekranında gösterilir.

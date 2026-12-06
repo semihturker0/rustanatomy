@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>rustanatomy</title>
+  <!-- trunk: uygulamayı wasm'a derler; anatomy-prep çıktısını (workspace/assets) dist/assets'e kopyalar. -->
+  <link data-trunk rel="rust" data-bin="rustanatomy" data-wasm-opt="z">
+  <link data-trunk rel="copy-dir" href="../../assets">
+  <style>
+    html, body { margin: 0; height: 100%; background: #1f2126; overflow: hidden; }
+    /* Bevy pencereyi bu canvas'a çizer (main.rs: canvas = "#bevy", fit_canvas_to_parent). */
+    canvas#bevy { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+    #loading { position: absolute; inset: 0; display: grid; place-items: center;
+               color: #ccc; font: 16px system-ui, sans-serif; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="loading">Yükleniyor…</div>
+  <canvas id="bevy"></canvas>
+  <script>
+    // Bevy canvas'a ilk kareyi çizince yükleniyor yazısını kaldır.
+    new MutationObserver((_, obs) => {
+      const c = document.getElementById("bevy");
+      if (c && c.width > 0) { document.getElementById("loading").remove(); obs.disconnect(); }
+    }).observe(document.getElementById("bevy"), { attributes: true });
+  </script>
+</body>
+</html>

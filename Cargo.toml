@@ -19,4 +19,5 @@ codegen-units = 1
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
-strip = true
+# strip yok: target_features bölümünü de siler, wasm-opt bulk-memory vb. özellikleri tanıyamaz.
+# Release zaten hata ayıklama bilgisi içermez; isimleri wasm-opt temizler.
