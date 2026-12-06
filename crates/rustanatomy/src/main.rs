@@ -29,6 +29,9 @@ fn main() {
             DefaultPlugins
                 .set(AssetPlugin {
                     file_path: ASSET_DIR.into(),
+                    // .meta dosyamız yok. Web sunucuları (trunk dahil) olmayan dosyaya 404 yerine
+                    // index.html döndürebiliyor; Bevy onu meta sanıp yüklemeyi bırakıyordu.
+                    meta_check: bevy::asset::AssetMetaCheck::Never,
                     ..default()
                 })
                 .set(WindowPlugin {
@@ -93,7 +96,8 @@ struct UiLang(Lang);
 fn lang_label(l: Lang) -> &'static str {
     match l {
         Lang::En => "English",
-        Lang::Ja => "日本語",
+        // "日本語" egui varsayılan fontunda yok (kare kutu); CJK font gelene kadar Latin harfle.
+        Lang::Ja => "Japanese",
         Lang::Tr => "Türkçe",
     }
 }
