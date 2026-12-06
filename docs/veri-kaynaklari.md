@@ -11,7 +11,7 @@ kaynak sayfalarından okundu; BodyParts3D dosyaları aynı gün indirilip incele
 - İsimler yalnızca **İngilizce**.
 - **Tek bir erkek beden.** Kadın üreme organı yok (uterus, ovaryum, vajina, meme: 0 kayıt;
   testis, prostat, penis var; 7 Ara 2026'da parts list'ten sayıldı). Kadın anatomisi için ek
-  kaynak gerekir (aday: Human Reference Atlas, bölüm 3; içeriği doğrulanmadı).
+  kaynak gerekir (aday: Human Reference Atlas, bkz. 3.1).
 
 | Dosya | Boyut | Ne işe yarar |
 |---|---|---|
@@ -93,3 +93,23 @@ Terimler FMA kimliğine bağlanır; bkz. `data/terms/README.md`.
 | Human Reference Atlas (NIH HuBMAP), CCF 3D Reference Library | ayrıntılı organlar, hazır GLB | CC BY 4.0 | `https://hubmapconsortium.github.io/ccf/pages/ccf-3d-reference-library.html` |
 | Z-Anatomy | BodyParts3D'nin düzeltilmiş hâli, .blend | CC BY-SA 4.0; iç kulak (CC BY-NC-SA) ve böbrek (CC BY-NC) **ticari olmayan** | SA: türetilen dosyalar da CC BY-SA olur; NC parçaları ayrı tut |
 | Open Anatomy (SPL atlasları) | beyin, karın, diz, baş-boyun | 3D Slicer License, bölüm B (metni okunmadı) | bölge modülü olarak |
+
+### 3.1 Human Reference Atlas (HRA) incelemesi (7 Ara 2026)
+
+Kaynak: ccf-3d-reference-library sayfası, `github.com/hubmapconsortium/ccf-releases` (v1.2, Haziran 2022),
+4 örnek GLB indirilip içine bakıldı (VH_F_Uterus, VH_F_Ovary_L, VH_F_Pelvis, VH_M_Pelvis).
+
+- Lisans **CC BY 4.0**. Atıf için sayfadaki sürüm alıntısı istenir (Browne vd. 2022, v1.2).
+- Kaynak beden: Visible Human Project kadını (59 y, 171 cm) ve erkeği; **BodyParts3D'den farklı kişiler**.
+- Kadın organları var: uterus, ovaryum (sol/sağ), fallop tüpü (sol/sağ), plasenta. **Meme ve vajina yok.**
+  Kadın iskeleti yalnız pelvis ve diz; tam kadın iskeleti yok.
+- Dosyalar organ başına GLB (VH_F_* / VH_M_*), Maya + babylon.js çıktısı. Ölçülen: uterus 37 bin üçgen
+  (0,9 MB), pelvis 87 bin (1,6 MB), sol ovaryum 424 üçgen. Hepsi bir arada: VH_F_United.glb.zip 65 MB.
+- Düğüm `extras`'ında ontoloji kimliği var: bazen **FMA** (ör. sol ovaryum FMA:7214), bazen **UBERON**.
+  Bizim FMA anahtarımızla kısmen eşleşir; UBERON -> FMA eşlemesi gerekir.
+- Birim metre gibi, ama örnek organlar ortak bir beden konumunda değil (pelvis Y 0,04-0,14 m).
+  Organ başına yerel koordinat; United dosyasının ortak çerçevede olup olmadığı doğrulanmadı.
+
+Sonuç: BodyParts3D erkek bedenine kadın organı "takmak" anatomik olarak yanlış olur (farklı beden,
+ortak koordinat yok). Uygun kullanım: ayrı bir **"kadın organları"** görünümü (organları tek tek
+inceleme), BodyParts3D bedeninden bağımsız.
