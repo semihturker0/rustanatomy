@@ -9,6 +9,7 @@ mod layers;
 mod picking;
 
 use anatomy_core::{Lang, System};
+use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use camera::{OrbitCamera, OrbitCameraPlugin};
@@ -58,17 +59,29 @@ fn main() {
         ))
         .insert_resource(UiLang(Lang::En))
         .insert_resource(ClearColor(Color::srgb(0.12, 0.13, 0.15)))
+        // Ortam ışığı düşük: hacmi yönlü ışıklar versin (aksi hâlde model düz görünür).
         .insert_resource(GlobalAmbientLight {
-            brightness: 300.0,
+            brightness: 120.0,
             ..default()
         })
+        .insert_resource(Shadows(false))
         .add_systems(Startup, setup)
+        .add_systems(Update, apply_shadows)
         .add_systems(EguiPrimaryContextPass, side_panel)
         .run();
 }
 
+/// Gölge isteğe bağlı: eski cihazda pahalı, varsayılan kapalı.
+#[derive(Resource, PartialEq)]
+struct Shadows(bool);
+
+/// Gölge düşüren ana ışık.
+#[derive(Component)]
+struct KeyLight;
+
 fn setup(mut commands: Commands) {
-    // Işık kameraya bağlı: model hangi açıdan bakılırsa bakılsın önden aydınlanır.
+    // Üç noktalı ışık, hepsi kameraya bağlı: model hangi açıdan bakılırsa bakılsın aynı aydınlanır.
+    // Ana ışık sağ üstten, dolgu soldan (gölgeleri yumuşatır), arka ışık arkadan (kenarları ayırır).
     // Modeller layers.rs'ten yüklenir (açılışta yalnız iskelet).
     commands
         .spawn((
@@ -81,14 +94,50 @@ fn setup(mut commands: Commands) {
             },
             Transform::default(),
         ))
-        .with_child((
-            DirectionalLight {
-                illuminance: 6000.0,
-                shadow_maps_enabled: false,
-                ..default()
-            },
-            Transform::from_xyz(0.3, 0.5, 0.0).looking_at(Vec3::NEG_Z, Vec3::Y),
-        ));
+        .with_children(|cam| {
+            cam.spawn((
+                KeyLight,
+                DirectionalLight {
+                    illuminance: 5500.0,
+                    shadow_maps_enabled: false,
+                    ..default()
+                },
+                // Sahne ~2 m: tek kademe ve kısa mesafe gölgeyi keskin tutar.
+                CascadeShadowConfigBuilder {
+                    num_cascades: 1,
+                    minimum_distance: 0.01,
+                    maximum_distance: 6.0,
+                    ..default()
+                }
+                .build(),
+                Transform::from_xyz(0.35, 0.5, 0.0).looking_at(Vec3::NEG_Z, Vec3::Y),
+            ));
+            cam.spawn((
+                DirectionalLight {
+                    illuminance: 1800.0,
+                    color: Color::srgb(0.9, 0.93, 1.0), // hafif soğuk dolgu
+                    ..default()
+                },
+                Transform::default().looking_to(Vec3::new(0.7, 0.15, -1.0), Vec3::Y),
+            ));
+            cam.spawn((
+                DirectionalLight {
+                    illuminance: 2600.0,
+                    ..default()
+                },
+                // Arkadan kameraya doğru, biraz yukarıdan.
+                Transform::default().looking_to(Vec3::new(-0.2, -0.45, 1.0), Vec3::Y),
+            ));
+        });
+}
+
+fn apply_shadows(shadows: Res<Shadows>, mut lights: Query<&mut DirectionalLight, With<KeyLight>>) {
+    if !shadows.is_changed() {
+        return;
+    }
+    for mut l in &mut lights {
+        l.shadow_maps_enabled = shadows.0;
+    }
 }
 
 /// Seçili arayüz/terim dili.
@@ -192,7 +241,25 @@ fn system_label(s: System, lang: Lang) -> &'static str {
                 "Other"
             }
         }
+        System::FemaleReproductive => {
+            if tr {
+                "Kadın üreme"
+            } else {
+                "Female reproductive"
+            }
+        }
     }
+}
+
+/// Kadın bedeninin (HRA) sınır kutusu: beden değişince kamera buraya odaklanır.
+fn body_bounds(parts: &Parts, female: bool) -> Option<(Vec3, Vec3)> {
+    let stem = System::FemaleReproductive.file_stem();
+    parts
+        .0
+        .values()
+        .filter(|p| (p.system == stem) == female)
+        .map(|p| (Vec3::from(p.min), Vec3::from(p.max)))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
 
 /// Arama kutusunun metni (kareler arasında kalır).
@@ -210,10 +277,15 @@ fn side_panel(
     parts: Res<Parts>,
     terms: Res<Terms>,
     search: Res<Search>,
+    mut shadows: ResMut<Shadows>,
     mut query: Local<SearchText>,
     mut cams: Query<&mut OrbitCamera>,
 ) -> Result {
     let lang_now = lang.0;
+    let tr = lang_now == Lang::Tr;
+    let female_now = layers.is_female();
+    // Beden değişimi pencere kapandıktan sonra uygulanır (kamera da yeniden odaklanır).
+    let mut switch_body: Option<bool> = None;
     // Seç + sistemini aç + odakla (arama sonucu ve "Odakla" düğmesi).
     let mut go_to: Option<String> = None;
 
@@ -226,6 +298,18 @@ fn side_panel(
             ui.horizontal(|ui| {
                 for l in Lang::ALL {
                     ui.selectable_value(&mut lang.0, l, lang_label(l));
+                }
+            });
+            ui.separator();
+
+            // Beden: BodyParts3D erkek ya da HRA kadın üreme organları (ayrı kaynak, birlikte gösterilmez).
+            ui.horizontal(|ui| {
+                ui.label(if tr { "Beden:" } else { "Body:" });
+                if ui.selectable_label(!female_now, if tr { "Erkek (tam)" } else { "Male (full)" }).clicked() {
+                    switch_body = Some(false);
+                }
+                if ui.selectable_label(female_now, if tr { "Kadın üreme" } else { "Female reproductive" }).clicked() {
+                    switch_body = Some(true);
                 }
             });
             ui.separator();
@@ -268,8 +352,9 @@ fn side_panel(
                 "Systems"
             })
             .default_open(false)
+            .enabled(!female_now)
             .show(ui, |ui| {
-                for sys in System::ALL {
+                for sys in System::ALL.into_iter().filter(|s| !s.is_separate_body()) {
                     let count = parts
                         .0
                         .values()
@@ -350,12 +435,41 @@ fn side_panel(
 
             ui.separator();
             ui.small("Sol sürükle: döndür · Sağ: kaydır · Tekerlek / iki parmak: yakınlaştır");
-            ui.small("BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)");
+            let mut s = shadows.0;
+            if ui.checkbox(&mut s, if tr { "Gölge (eski cihazda kapalı tut)" } else { "Shadows (keep off on old devices)" }).changed() {
+                shadows.0 = s;
+            }
+            if female_now {
+                ui.small("Human Reference Atlas, HuBMAP CCF 3D Reference Object Library v1.2, CC BY 4.0 (değiştirildi)");
+            } else {
+                ui.small("BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)");
+            }
         });
+
+    if let Some(female) = switch_body {
+        if female != layers.is_female() {
+            layers.set_female(female);
+            selection.0 = None; // seçim öteki bedende kalmasın
+            if let Ok(mut cam) = cams.single_mut() {
+                match (female, body_bounds(&parts, true)) {
+                    (true, Some((min, max))) => cam.focus(min, max),
+                    _ => {
+                        cam.target = BODY_CENTER;
+                        cam.distance = 2.4;
+                    }
+                }
+                cam.yaw = 0.0;
+                cam.pitch = 0.0;
+            }
+        }
+    }
 
     if let Some(fma) = go_to {
         if let Some(p) = parts.0.get(&fma) {
             if let Some(s) = System::from_stem(&p.system) {
+                if s.is_separate_body() != layers.is_female() {
+                    layers.set_female(s.is_separate_body()); // sonuç öteki bedendeyse oraya geç
+                }
                 if !layers.is_visible(s) {
                     layers.set(s, true); // kapalı sistemdeki parça seçilince sistemi aç
                 }

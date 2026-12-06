@@ -34,6 +34,9 @@ ekranda model + arama + bilgi kartı
 
 skeletal, muscular, nervous, cardiovascular, respiratory, digestive, urinary, reproductive,
 sensory (göz), endocrine, integumentary (deri), other.
+Ayrı beden: female_reproductive (Human Reference Atlas; erkek bedeniyle aynı koordinatta değil, panelde
+"Beden" seçimiyle tek başına gösterilir). HRA anahtarları `HRA:<düğüm adı>` (FMA değil; kaynakta kimlik tekil değil).
+- Materyal: sistem başına 5 ton (anahtarın karmasıyla seçilir), sisteme göre pürüzlülük.
 Atama `element_parts`'tan: bir OBJ'yi içeren ilk kök kazanır (`anatomy-prep/src/systems.rs`,
 öncelik sıralı liste). Neden ağaç değil: docs/veri-kaynaklari.md 1.2.
 

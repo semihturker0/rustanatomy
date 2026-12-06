@@ -1,6 +1,6 @@
 # rustanatomy
 
-Açık lisanslı insan anatomisi modellerini (öncelik: BodyParts3D, CC BY 4.0) hafif,
+Açık lisanslı insan anatomisi modellerini (BodyParts3D ve Human Reference Atlas, ikisi de CC BY 4.0) hafif,
 hızlı ve çok platformlu bir 3D atlasa dönüştüren Rust projesi.
 Arayüz dilleri: **İngilizce, Japonca, Türkçe**.
 

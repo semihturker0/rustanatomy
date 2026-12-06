@@ -2,7 +2,8 @@
 //!
 //! Yapı: kavram (FMA id) başına bir düğüm; düğüm adı = FMA id. Kavram birden çok OBJ'den
 //! oluşuyorsa (ör. inferior vena cava 2 dosya) her OBJ mesh'te ayrı bir primitive olur.
-//! Tüm primitive'ler aynı materyali paylaşır (Bevy'nin aynı materyali toplu çizmesi için).
+//! Materyaller az sayıda tutulur (sistem başına birkaç ton): düğüm bir materyal indeksi seçer.
+//! Bevy aynı materyali paylaşan parçaları toplu çizebilir; komşu parçalar ton farkıyla ayrılır.
 //! gltf-json yalnız JSON'u yazar; GLB kabı (başlık + JSON + BIN parçaları) burada elle yazılır.
 
 use crate::obj::{bounds, ObjPart};
@@ -12,10 +13,18 @@ use json::validation::{Checked::Valid, USize64};
 use json::{accessor, buffer, material, mesh, Index};
 use std::collections::BTreeMap;
 
-/// Bir glTF düğümü: FMA id ve onu oluşturan OBJ'ler.
+/// Bir glTF düğümü: FMA id, onu oluşturan OBJ'ler ve `materials` içindeki materyal indeksi.
 pub struct Node<'a> {
     pub fma: &'a str,
     pub parts: Vec<&'a ObjPart>,
+    pub material: usize,
+}
+
+/// Basit PBR materyal: doğrusal RGB renk ve pürüzlülük (0 parlak, 1 mat). Metalik değil.
+#[derive(Clone, Copy)]
+pub struct MaterialSpec {
+    pub color: [f32; 3],
+    pub roughness: f32,
 }
 
 /// Üretilen dosyanın özeti (boyut raporu için).
@@ -26,8 +35,12 @@ pub struct Stats {
     pub bytes: usize,
 }
 
-/// `color`: tüm sistemin rengi (doğrusal RGB).
-pub fn build(nodes: &[Node], color: [f32; 3]) -> Result<(Vec<u8>, Stats)> {
+/// `copyright`: glTF asset.copyright alanına yazılan atıf.
+pub fn build(
+    nodes: &[Node],
+    materials: &[MaterialSpec],
+    copyright: &str,
+) -> Result<(Vec<u8>, Stats)> {
     let mut root = json::Root::default();
     let mut bin: Vec<u8> = Vec::new();
     let buffer = root.push(json::Buffer {
@@ -38,15 +51,21 @@ pub fn build(nodes: &[Node], color: [f32; 3]) -> Result<(Vec<u8>, Stats)> {
         extras: Default::default(),
     });
 
-    let material = root.push(json::Material {
-        pbr_metallic_roughness: material::PbrMetallicRoughness {
-            base_color_factor: material::PbrBaseColorFactor([color[0], color[1], color[2], 1.0]),
-            metallic_factor: material::StrengthFactor(0.0),
-            roughness_factor: material::StrengthFactor(0.8),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
+    let mats: Vec<Index<json::Material>> = materials
+        .iter()
+        .map(|m| {
+            let [r, g, b] = m.color;
+            root.push(json::Material {
+                pbr_metallic_roughness: material::PbrMetallicRoughness {
+                    base_color_factor: material::PbrBaseColorFactor([r, g, b, 1.0]),
+                    metallic_factor: material::StrengthFactor(0.0),
+                    roughness_factor: material::StrengthFactor(m.roughness),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        })
+        .collect();
 
     let (mut triangles, mut vertices) = (0, 0);
     let mut scene_nodes = Vec::with_capacity(nodes.len());
@@ -57,7 +76,7 @@ pub fn build(nodes: &[Node], color: [f32; 3]) -> Result<(Vec<u8>, Stats)> {
             .map(|part| {
                 triangles += part.triangles();
                 vertices += part.positions.len();
-                primitive(&mut root, &mut bin, buffer, material, part)
+                primitive(&mut root, &mut bin, buffer, mats[node.material], part)
             })
             .collect();
         let mesh = root.push(json::Mesh {
@@ -83,8 +102,7 @@ pub fn build(nodes: &[Node], color: [f32; 3]) -> Result<(Vec<u8>, Stats)> {
     });
     root.scene = Some(scene);
     root.asset.generator = Some("rustanatomy anatomy-prep".into());
-    root.asset.copyright =
-        Some("BodyParts3D, (c) The Database Center for Life Science, CC BY 4.0. Modified.".into());
+    root.asset.copyright = Some(copyright.into());
 
     let glb = write_glb(&root.to_vec()?, &bin);
     let stats = Stats {
@@ -281,8 +299,19 @@ mod tests {
             &[Node {
                 fma: "FMA1",
                 parts: vec![&a, &b],
+                material: 1,
             }],
-            [1., 1., 1.],
+            &[
+                MaterialSpec {
+                    color: [1., 1., 1.],
+                    roughness: 0.5,
+                },
+                MaterialSpec {
+                    color: [0.5, 0.5, 0.5],
+                    roughness: 0.9,
+                },
+            ],
+            "test",
         )
         .unwrap();
         assert_eq!(&glb[0..4], b"glTF");
@@ -298,6 +327,13 @@ mod tests {
         let root: json::Root = json::Root::from_slice(&glb[20..20 + json_len]).unwrap();
         assert_eq!(root.nodes[0].name.as_deref(), Some("FMA1"));
         assert_eq!(root.meshes[0].primitives.len(), 2);
+        assert_eq!(root.materials.len(), 2);
+        // Düğüm 1 numaralı materyali seçti: iki primitive de onu kullanır.
+        assert!(root.meshes[0]
+            .primitives
+            .iter()
+            .all(|p| p.material.map(|m| m.value()) == Some(1)));
+        assert_eq!(root.asset.copyright.as_deref(), Some("test"));
         assert_eq!(&glb[20 + json_len + 4..20 + json_len + 8], b"BIN\0");
     }
 }

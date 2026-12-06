@@ -46,10 +46,13 @@ pub enum System {
     /// Deri ve kıl.
     Integumentary,
     Other,
+    /// Ayrı beden: Human Reference Atlas kadın üreme organları + pelvis. BodyParts3D erkek bedeniyle
+    /// aynı koordinatta değil, birlikte gösterilmez (docs/veri-kaynaklari.md 3.1).
+    FemaleReproductive,
 }
 
 impl System {
-    pub const ALL: [System; 12] = [
+    pub const ALL: [System; 13] = [
         System::Skeletal,
         System::Muscular,
         System::Nervous,
@@ -62,6 +65,7 @@ impl System {
         System::Endocrine,
         System::Integumentary,
         System::Other,
+        System::FemaleReproductive,
     ];
 
     /// assets/models/<file_stem>.glb
@@ -79,12 +83,18 @@ impl System {
             System::Endocrine => "endocrine",
             System::Integumentary => "integumentary",
             System::Other => "other",
+            System::FemaleReproductive => "female_reproductive",
         }
     }
 
     /// `file_stem`in tersi (parts.json'daki `system` alanı).
     pub fn from_stem(s: &str) -> Option<System> {
         System::ALL.into_iter().find(|x| x.file_stem() == s)
+    }
+
+    /// BodyParts3D erkek bedeninden ayrı gösterilen beden mi?
+    pub fn is_separate_body(self) -> bool {
+        self == System::FemaleReproductive
     }
 }
 

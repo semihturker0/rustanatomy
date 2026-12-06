@@ -36,6 +36,10 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
 - [x] tembel sistem yükleme (`layers.rs`: ilk açılışta yükle, kapatınca gizle; tarayıcıda denenmedi)
 - [ ] Japonca font (CJK; kaynak ve boyut kararı bekliyor)
 - [ ] Türkçe / Japonca terim tabloları (kaynak kararı bekliyor)
+- [x] kadın üreme organları, ayrı beden (HRA v1.2: uterus, ovaryum, fallop tüpü, pelvis; `hra.rs`;
+  "Beden: Erkek / Kadın üreme"; tarayıcıda denenmedi)
+- [x] görüntü: üç noktalı ışık, sistem başına 5 ton, sisteme göre pürüzlülük, isteğe bağlı gölge
+  (tarayıcıda denenmedi)
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"

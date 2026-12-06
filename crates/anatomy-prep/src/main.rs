@@ -12,6 +12,7 @@
 
 mod bp3d;
 mod glb;
+mod hra;
 mod obj;
 mod simplify;
 mod systems;
@@ -222,16 +223,82 @@ fn main() -> Result<()> {
             .map(|(fma, ps)| glb::Node {
                 fma,
                 parts: ps.clone(),
+                material: shade(fma),
             })
             .collect();
-        let (bytes, stats) = glb::build(&nodes, color(*sys))?;
+        let (bytes, stats) = glb::build(&nodes, &materials(*sys), BP3D_COPYRIGHT)?;
         let path = models.join(format!("{}.glb", sys.file_stem()));
         fs::write(&path, bytes).with_context(|| format!("yazılamadı: {}", path.display()))?;
         table.push((*sys, stats));
     }
 
+    // 4b: Human Reference Atlas kadın organları (ayrı beden, ayrı glb)
+    let mut parts_json = parts_json(&data, &groups);
+    let mut extra_names: Vec<(String, String)> = Vec::new();
+    let hra_dir = raw_root.join("hra");
+    if hra_dir.exists() {
+        let sys = System::FemaleReproductive;
+        let mut nodes = Vec::new();
+        for f in HRA_FILES {
+            nodes.extend(hra::read(&hra_dir.join(f))?);
+        }
+        let mut hra_parts: Vec<ObjPart> = nodes.iter_mut().filter_map(|n| n.part.take()).collect();
+        before.insert(sys, hra_parts.iter().map(|p| p.triangles()).sum());
+        reduce_system(&mut hra_parts.iter_mut().collect::<Vec<_>>(), TRI_BUDGET);
+
+        let info: BTreeMap<&str, &hra::HraNode> =
+            nodes.iter().map(|n| (n.key.as_str(), n)).collect();
+        let glb_nodes: Vec<glb::Node> = hra_parts
+            .iter()
+            .map(|p| {
+                let key = p.concept.as_deref().unwrap_or(&p.file_id);
+                let bone = info.get(key).is_some_and(|n| n.root == HRA_BONE_ROOT);
+                glb::Node {
+                    fma: key,
+                    parts: vec![p],
+                    material: shade(key) + if bone { SHADES } else { 0 },
+                }
+            })
+            .collect();
+        let mats: Vec<_> = materials(sys)
+            .into_iter()
+            .chain(materials(System::Skeletal))
+            .collect();
+        let (bytes, stats) = glb::build(&glb_nodes, &mats, HRA_COPYRIGHT)?;
+        let path = models.join(format!("{}.glb", sys.file_stem()));
+        fs::write(&path, bytes).with_context(|| format!("yazılamadı: {}", path.display()))?;
+        table.push((sys, stats));
+
+        for p in &hra_parts {
+            let key = p.concept.clone().unwrap_or_else(|| p.file_id.clone());
+            let (min, max) = p.bounds();
+            let n = info[key.as_str()];
+            parts_json.push(PartJson {
+                fma: key.clone(),
+                name: Some(n.name.clone()),
+                system: sys,
+                parent: n.parent.clone(),
+                files: vec![p.file_id.clone()],
+                min,
+                max,
+                ontology: n.ontology.clone(),
+            });
+        }
+        // Grup düğümlerinin adları (üst yapı olarak gösterilir).
+        extra_names.extend(
+            nodes
+                .iter()
+                .filter(|n| n.part.is_none())
+                .map(|n| (n.key.clone(), n.name.clone())),
+        );
+    } else {
+        eprintln!(
+            "uyarı: {} yok, kadın organları atlandı (scripts/fetch-data.sh)",
+            hra_dir.display()
+        );
+    }
+
     // 5: parts.json, terms.json
-    let parts_json = parts_json(&data, &groups);
     let split: Vec<&str> = {
         let mut seen: BTreeMap<&str, BTreeSet<System>> = BTreeMap::new();
         for p in &parts_json {
@@ -243,7 +310,7 @@ fn main() -> Result<()> {
             .collect()
     };
     write_json(&out.join("parts.json"), &parts_json)?;
-    let terms = terms_json(&parts_json, &raw_root.join("../terms"))?;
+    let terms = terms_json(&parts_json, &extra_names, &raw_root.join("../terms"))?;
     write_json(&out.join("terms.json"), &terms.table)?;
 
     report(&table, &before, &fallback, &split, &terms.missing);
@@ -283,9 +350,67 @@ fn is_file_id(s: &str) -> bool {
     digits.is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Sistem başına ton sayısı: komşu parçalar ayrışsın, materyal sayısı az kalsın.
+const SHADES: usize = 5;
+/// Tonların parlaklık çarpanları (ortadaki = sistem rengi).
+const SHADE_FACTORS: [f32; SHADES] = [0.86, 0.93, 1.0, 1.06, 1.12];
+
+const BP3D_COPYRIGHT: &str =
+    "BodyParts3D, (c) The Database Center for Life Science, CC BY 4.0. Modified.";
+const HRA_COPYRIGHT: &str =
+    "HuBMAP CCF 3D Reference Object Library v1.2 (Human Reference Atlas), CC BY 4.0. Modified.";
+/// data/raw/hra altındaki dosyalar (scripts/fetch-data.sh ile aynı liste).
+const HRA_FILES: [&str; 6] = [
+    "VH_F_Uterus.glb",
+    "VH_F_Ovary_L.glb",
+    "VH_F_Ovary_R.glb",
+    "VH_F_Fallopian_Tube_L.glb",
+    "VH_F_Fallopian_Tube_R.glb",
+    "VH_F_Pelvis.glb",
+];
+/// HRA'da bu kökün altındaki parçalar kemik rengiyle çizilir.
+const HRA_BONE_ROOT: &str = "HRA:VH_F_pelvis";
+
+/// Sistemin `SHADES` tonluk materyal listesi.
+fn materials(s: System) -> Vec<glb::MaterialSpec> {
+    let c = color(s);
+    SHADE_FACTORS
+        .iter()
+        .map(|k| glb::MaterialSpec {
+            color: c.map(|x| (x * k).min(1.0)),
+            roughness: roughness(s),
+        })
+        .collect()
+}
+
+/// Parçanın tonu: anahtarın kararlı karması (FNV-1a), her çalıştırmada aynı sonuç.
+fn shade(key: &str) -> usize {
+    let h = key.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ b as u32).wrapping_mul(0x0100_0193)
+    });
+    h as usize % SHADES
+}
+
+/// Pürüzlülük: kemik ve deri mat; ıslak dokular (damar, organ) daha parlak.
+fn roughness(s: System) -> f32 {
+    match s {
+        System::Skeletal => 0.85,
+        System::Integumentary => 0.75,
+        System::Muscular => 0.55,
+        System::Nervous | System::Endocrine | System::Other => 0.6,
+        System::Cardiovascular | System::Sensory => 0.4,
+        System::Respiratory
+        | System::Digestive
+        | System::Urinary
+        | System::Reproductive
+        | System::FemaleReproductive => 0.5,
+    }
+}
+
 /// Sistem renkleri (doğrusal RGB). Görüntüleyici isterse değiştirir.
 fn color(s: System) -> [f32; 3] {
     match s {
+        System::FemaleReproductive => [0.82, 0.48, 0.62],
         System::Skeletal => [0.89, 0.85, 0.74],
         System::Muscular => [0.70, 0.20, 0.18],
         System::Nervous => [0.95, 0.85, 0.35],
@@ -315,6 +440,9 @@ struct PartJson {
     /// glTF koordinatlarında (metre, Y yukarı).
     min: [f32; 3],
     max: [f32; 3],
+    /// Kaynağın ontoloji kimliği (HRA: FMA ya da UBERON); BodyParts3D'te anahtar zaten FMA.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ontology: Option<String>,
 }
 
 fn ser_system<S: serde::Serializer>(s: &System, ser: S) -> Result<S::Ok, S::Error> {
@@ -349,6 +477,7 @@ fn parts_json(
                 files: ps.iter().map(|p| p.file_id.clone()).collect(),
                 min,
                 max,
+                ontology: None,
             });
         }
     }
@@ -370,8 +499,17 @@ struct Terms {
 }
 
 /// İngilizce BodyParts3D'den; ja/tr `data/terms/<dil>.tsv`'den (biçim: data/terms/README.md).
-fn terms_json(parts: &[PartJson], terms_dir: &Path) -> Result<Terms> {
+fn terms_json(parts: &[PartJson], extra: &[(String, String)], terms_dir: &Path) -> Result<Terms> {
     let mut table: BTreeMap<String, BTreeMap<&'static str, TermJson>> = BTreeMap::new();
+    for (key, name) in extra {
+        table.entry(key.clone()).or_default().insert(
+            Lang::En.code(),
+            TermJson {
+                name: name.clone(),
+                ..Default::default()
+            },
+        );
+    }
     let ids: BTreeSet<&str> = parts.iter().map(|p| p.fma.as_str()).collect();
     for p in parts {
         if let Some(name) = &p.name {

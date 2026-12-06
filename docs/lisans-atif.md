@@ -22,3 +22,14 @@ Uygulamada ("Hakkında" ekranı) ve dağıtılan her pakette gösterilecek atıf
 ## Kaynak kod
 
 MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri lisansı koddan bağımsızdır.
+
+## Human Reference Atlas (kadın üreme organları + pelvis, eklendi 7 Ara 2026)
+
+> HuBMAP CCF 3D Reference Object Library v1.2 (Human Reference Atlas), CC BY 4.0. Modified.
+
+- Lisans: https://creativecommons.org/licenses/by/4.0/
+- Kaynak: https://hubmapconsortium.github.io/ccf/pages/ccf-3d-reference-library.html
+- Kaynağın istediği alıntı (v1.2): Browne, K., Schlehlein, H., Herr II, B. W., Quardokus, E., Bueckle, A.,
+  Börner, K. (2022). HuBMAP CCF 3D Reference Object Library.
+- Değişiklik notu: konumlar birleştirildi (weld), normaller yeniden hesaplandı, tek glb'de toplandı.
+- Uygulama kadın görünümündeyken atıf satırı panelde gösterilir.
