@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use camera::{OrbitCamera, OrbitCameraPlugin};
 use data::{DataPlugin, Parts, Terms};
-use picking::{Selection, SelectionPlugin};
+use picking::{Selection, SelectionPlugin, ViewMode};
 
 /// Masaüstünde workspace kökündeki assets/; web'de sayfanın yanındaki assets/.
 #[cfg(not(target_arch = "wasm32"))]
@@ -106,6 +106,7 @@ fn side_panel(
     mut contexts: EguiContexts,
     mut lang: ResMut<UiLang>,
     mut selection: ResMut<Selection>,
+    mut mode: ResMut<ViewMode>,
     parts: Res<Parts>,
     terms: Res<Terms>,
     mut cams: Query<&mut OrbitCamera>,
@@ -158,6 +159,17 @@ fn side_panel(
                             selection.0 = None;
                         }
                     });
+                    // Diğer parçalar nasıl görünsün: Bevy değişikliği yalnız değer değişince görür.
+                    let mut m = *mode;
+                    ui.horizontal(|ui| {
+                        ui.label("Diğerleri:");
+                        ui.selectable_value(&mut m, ViewMode::Normal, "Normal");
+                        ui.selectable_value(&mut m, ViewMode::Isolate, "Gizle");
+                        ui.selectable_value(&mut m, ViewMode::XRay, "X-ray");
+                    });
+                    if m != *mode {
+                        *mode = m;
+                    }
                 }
             }
 

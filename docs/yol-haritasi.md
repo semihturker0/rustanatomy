@@ -24,7 +24,10 @@ Faz 1 bitti (6 Ara 2026). İskelet tarayıcıda doğru göründü (Faz 2).
 - [x] orbit kamera (fare + dokunmatik, `camera.rs`; farede çalışıyor, dokunmatik denenmedi)
 - [x] web derlemesi: trunk, `wasm-release` profili; wasm 27 MB (sıkıştırmasız)
 - [x] tıkla -> parça adı (en/ja/tr, eksik çeviri işaretli), vurgula, "Odakla" (`picking.rs`, `data.rs`; tarayıcıda çalıştı, hızlı)
-- [ ] izole et, X-ray (yarı saydam)
+- [x] izole et ("Gizle"), X-ray (yarı saydam, `picking.rs`; tarayıcıda denenmedi)
+
+Faz 2 tamam (6 Ara 2026), kullanıcının tarayıcı denemesi bekleniyor. Açık: dokunmatik denenmedi,
+Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
 
 ## Faz 3 - Terimler ve arama
 - [ ] dil seçimi, eksik çeviri işareti

@@ -3,12 +3,17 @@
 //! glTF yükleyicisi her primitive'e mesh adını `GltfMeshName` olarak verir; anatomy-prep mesh adını
 //! FMA id yazdığı için tıklanan varlıktan kavram doğrudan okunur. Kavramın tüm primitive'leri
 //! (birden çok OBJ'den oluşanlar) birlikte vurgulanır.
+//!
+//! Görünüm modları (yalnız bir parça seçiliyken etkili):
+//! - İzole: seçili olmayanlar gizlenir (gizli parça tıklanamaz).
+//! - X-ray: seçili olmayanlar kendi renklerinin yarı saydam kopyasıyla çizilir.
 
 use crate::camera::DragDistance;
 use bevy::gltf::GltfMeshName;
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
+use std::collections::HashMap;
 
 /// Sürükleme bundan uzunsa (piksel) tıklama sayılmaz: kamerayı döndürürken seçim değişmesin.
 const CLICK_SLOP: f32 = 6.0;
@@ -24,17 +29,32 @@ struct BaseMaterial(Handle<StandardMaterial>);
 #[derive(Resource)]
 struct HighlightMaterial(Handle<StandardMaterial>);
 
+/// Seçili olmayan parçaların nasıl gösterileceği.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    #[default]
+    Normal,
+    Isolate,
+    XRay,
+}
+
+/// X-ray'da saydamlık (0 = görünmez, 1 = opak).
+const XRAY_ALPHA: f32 = 0.12;
+
+/// Özgün materyal -> yarı saydam kopyası (sistem başına bir kez üretilir).
+#[derive(Resource, Default)]
+struct XRayMaterials(HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>);
+
 pub struct SelectionPlugin;
 
 impl Plugin for SelectionPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MeshPickingPlugin)
             .init_resource::<Selection>()
+            .init_resource::<ViewMode>()
+            .init_resource::<XRayMaterials>()
             .add_systems(Startup, create_highlight)
-            .add_systems(
-                Update,
-                (remember_base, clear_on_escape, apply_highlight).chain(),
-            )
+            .add_systems(Update, (remember_base, clear_on_escape, apply_view).chain())
             .add_observer(on_click);
     }
 }
@@ -87,28 +107,58 @@ fn remember_base(mut commands: Commands, new: NewMeshes) {
     }
 }
 
-fn apply_highlight(
+fn apply_view(
     selection: Res<Selection>,
+    mode: Res<ViewMode>,
     highlight: Res<HighlightMaterial>,
+    mut xray: ResMut<XRayMaterials>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     added: Query<(), Added<BaseMaterial>>,
     mut meshes: Query<(
         &GltfMeshName,
         &BaseMaterial,
         &mut MeshMaterial3d<StandardMaterial>,
+        &mut Visibility,
     )>,
 ) {
-    // Seçim değişince ya da yeni sistem yüklenince.
-    if !selection.is_changed() && added.is_empty() {
+    // Seçim ya da mod değişince ya da yeni sistem yüklenince.
+    if !selection.is_changed() && !mode.is_changed() && added.is_empty() {
         return;
     }
-    for (name, base, mut material) in &mut meshes {
-        let want = if selection.0.as_deref() == Some(name.0.as_str()) {
-            &highlight.0
-        } else {
-            &base.0
+    let selected = selection.0.as_deref();
+    for (name, base, mut material, mut visibility) in &mut meshes {
+        let is_selected = selected == Some(name.0.as_str());
+        let (want, vis) = match (is_selected, selected.is_some(), *mode) {
+            (true, _, _) => (highlight.0.clone(), Visibility::Inherited),
+            (false, true, ViewMode::Isolate) => (base.0.clone(), Visibility::Hidden),
+            (false, true, ViewMode::XRay) => (
+                xray_of(&base.0, &mut xray, &mut materials),
+                Visibility::Inherited,
+            ),
+            _ => (base.0.clone(), Visibility::Inherited),
         };
-        if material.0 != *want {
-            material.0 = want.clone();
+        if material.0 != want {
+            material.0 = want;
+        }
+        if *visibility != vis {
+            *visibility = vis;
         }
     }
+}
+
+/// `base`'in yarı saydam kopyası; ilk istekte üretilir.
+fn xray_of(
+    base: &Handle<StandardMaterial>,
+    cache: &mut XRayMaterials,
+    materials: &mut Assets<StandardMaterial>,
+) -> Handle<StandardMaterial> {
+    if let Some(h) = cache.0.get(&base.id()) {
+        return h.clone();
+    }
+    let mut m = materials.get(base).cloned().unwrap_or_default();
+    m.base_color = m.base_color.with_alpha(XRAY_ALPHA);
+    m.alpha_mode = AlphaMode::Blend;
+    let h = materials.add(m);
+    cache.0.insert(base.id(), h.clone());
+    h
 }
