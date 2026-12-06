@@ -42,7 +42,7 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
   pürüzlülük, "Deri saydam" düğmesi; ekran görüntüsüyle (lavapipe) doğrulandı. Gölge çalışmıyor, panelden kalktı.
 - [x] "Diğer" 63 -> 20 kavram (tendon/fasya kasa, gırtlak zarları solunuma, bağlar iskelete)
 - [x] `--snapshot` modu + `scripts/snapshot.sh`: ekransız sunucuda görsel denetim (Mesa lavapipe)
-- [ ] tam kadın beden (kas + iskelet): açık kaynak araştırıldı, karar bekliyor
+- [ ] **tam kadın beden (karar: seçenek 1, karma, 7 Ara 2026)** — bkz. aşağıdaki "Kadın beden planı"
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"
@@ -53,3 +53,27 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
 - [ ] web (WASM, `trunk`), statik barındırma
 - [ ] Windows / Linux paketleri (GitHub Actions)
 - [ ] Android
+
+## Kadın beden planı (karar 7 Ara 2026: karma, "birebir yapmaya çalış")
+
+Açık lisanslı tam kadın iskelet + kas seti yok (araştırma: docs/veri-kaynaklari.md 3.2). Kurgu:
+1. HRA güncel kadın seti (CC BY 4.0, 45 GLB, ~336 MB ham): deri (meme şekli), **meme bezleri**, iç organlar,
+   damarlar, omurilik, gırtlak/trakea, sternum/manubrium, omurlar arası diskler, pelvis, dizler.
+2. Andreassen vd. 2023 Visible Human Female alt ekstremite (CC BY 4.0, "Final STL" 88 MB): pelvisten ayağa
+   15 kemik, 76 kas, bağlar. HRA ile **aynı kadından** (VHF): iki pelvis üst üste oturtularak (ICP) hizalanır.
+3. Üst gövde iskeleti ve kasları (kafatası, kaburga, omuz, kol): açık kadın kaynağı yok. BodyParts3D erkek
+   yapıları kadın derisine uydurulur (yaklaşık); panelde "yaklaşık (erkek modelden uyarlandı)" diye işaretlenir.
+4. Doğruluk: okuldaki tıp hocalarına danışılacak (anatomik hata listesi tutulacak).
+
+## Yapılacaklar (kullanıcı notları, 7 Ara 2026)
+
+- **Doku kalitesi en üst seviyeye** (öncelikli). Plan:
+  1. Köşe başına ortam gölgelemesi (AO) anatomy-prep'te önceden hesaplanır (saf Rust ışın izleme):
+     girintiler kararır, en büyük gerçekçilik kazancı, çalışma anında bedava.
+  2. Doku türüne göre (kemik gözeneği, kas lifi, deri) üç yönlü (triplanar) ayrıntı dokusu: özel WGSL
+     materyal. Doku görselleri CC0 kaynaklardan (doğrulanacak) ya da yordamsal.
+  3. Kas yapışma yerleri, sütürler gibi işaretli bölgeler (veri kaynağı araştırılacak).
+  Not: ticari atlasların görselleri/dokuları kullanılmaz; yalnız fikir olarak alınır.
+- **Quiz:** "hangi yerde ne var", eşleştirme vb. (Faz 4).
+- **Hata bildirme / not alma:** kullanıcı (ve tıp hocaları) yanlışlık gördüğü parçayı işaretleyip not alabilsin.
+- **Daha kullanıcı dostu, anlaşılır arayüz** (sonda elden geçirilecek).

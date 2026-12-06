@@ -113,3 +113,14 @@ Kaynak: ccf-3d-reference-library sayfası, `github.com/hubmapconsortium/ccf-rele
 Sonuç: BodyParts3D erkek bedenine kadın organı "takmak" anatomik olarak yanlış olur (farklı beden,
 ortak koordinat yok). Uygun kullanım: ayrı bir **"kadın organları"** görünümü (organları tek tek
 inceleme), BodyParts3D bedeninden bağımsız.
+
+### 3.2 Tam kadın beden araştırması (7 Ara 2026)
+
+Açık lisanslı (yeniden dağıtılabilir) tam kadın iskelet + kas seti bulunamadı.
+- Kullanılabilir: HRA kadın (CC BY 4.0; API 45 kadın organı, meme bezi dahil, kas/tam iskelet yok;
+  `https://apps.humanatlas.io/api/v1/reference-organs`, ölçüler mm, yerleşim alanı yok);
+  Andreassen vd. 2023 VHF alt ekstremite (CC BY 4.0; `https://digitalcommons.du.edu/visiblehuman/1`;
+  15 kemik, 76 kas, sağ/sol ayrı; STL birimi yazmıyor, kenar uzunlukları mm).
+- Engelli: ICRP 145 kadın fantomu (telif izni gerekir; kaslar 4 bloğa birleşik), IT'IS "Ella"
+  (tescilli), XCAT (lisanslı), Visible Korean kadın (lisans belirtilmemiş), ticari heykel modeller.
+- Emsal: github.com/slorksmo/Human-Atlas (CC BY) aynı kurguyu yapmış (HRA + Andreassen + BP3D kemikleri).
