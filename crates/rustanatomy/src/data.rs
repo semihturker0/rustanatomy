@@ -2,6 +2,7 @@
 //!
 //! Bevy varlık sistemiyle yüklenir: masaüstünde dosyadan, web'de HTTP'den aynı kodla.
 
+use anatomy_core::search::SearchIndex;
 use anatomy_core::{FmaId, Lang, Term, TermTable};
 use bevy::asset::{io::Reader, AssetLoader, LoadContext};
 use bevy::prelude::*;
@@ -43,6 +44,10 @@ pub struct Parts(pub HashMap<String, PartInfo>);
 #[derive(Resource, Default)]
 pub struct Terms(pub TermTable);
 
+/// Terimler yüklenince kurulan arama dizini (tüm diller + eş anlamlılar).
+#[derive(Resource, Default)]
+pub struct Search(pub SearchIndex);
+
 impl Terms {
     /// Ad ve "çeviri eksik mi" bayrağı. Hiç ad yoksa FMA id'nin kendisi.
     pub fn name<'a>(&'a self, fma: &'a str, lang: Lang) -> (&'a str, bool) {
@@ -72,6 +77,7 @@ impl Plugin for DataPlugin {
             }))
             .init_resource::<Parts>()
             .init_resource::<Terms>()
+            .init_resource::<Search>()
             .add_systems(Startup, start_loading)
             .add_systems(Update, finish_loading.run_if(resource_exists::<Pending>));
     }
@@ -91,6 +97,7 @@ fn finish_loading(
     mut terms_files: ResMut<Assets<TermsFile>>,
     mut parts: ResMut<Parts>,
     mut terms: ResMut<Terms>,
+    mut search: ResMut<Search>,
 ) {
     if let Some(file) = pending.parts.as_ref().and_then(|h| parts_files.remove(h)) {
         parts.0 = file.0.into_iter().map(|p| (p.fma.clone(), p)).collect();
@@ -114,9 +121,10 @@ fn finish_loading(
                 );
             }
         }
+        search.0 = SearchIndex::build(&table);
         terms.0 = table;
         pending.terms = None;
-        info!("terms.json yüklendi");
+        info!("terms.json: arama dizini {} kavram", search.0.len());
     }
     if pending.parts.is_none() && pending.terms.is_none() {
         commands.remove_resource::<Pending>();

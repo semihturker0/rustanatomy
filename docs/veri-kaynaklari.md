@@ -9,6 +9,9 @@ kaynak sayfalarından okundu; BodyParts3D dosyaları aynı gün indirilip incele
 - Kimlik: `concept id` = **FMA** (Foundational Model of Anatomy) kimliği, `representation id` = 3D gösterim.
 - OBJ dosya adı = **element file id** (`FJ...`), representation id (`BP...`) değil. Ayrıntı: 1.1.
 - İsimler yalnızca **İngilizce**.
+- **Tek bir erkek beden.** Kadın üreme organı yok (uterus, ovaryum, vajina, meme: 0 kayıt;
+  testis, prostat, penis var; 7 Ara 2026'da parts list'ten sayıldı). Kadın anatomisi için ek
+  kaynak gerekir (aday: Human Reference Atlas, bölüm 3; içeriği doğrulanmadı).
 
 | Dosya | Boyut | Ne işe yarar |
 |---|---|---|

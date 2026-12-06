@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+pub mod search;
+
 /// FMA (Foundational Model of Anatomy) kimliği, örn. "FMA7088".
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FmaId(pub String);
@@ -79,6 +81,11 @@ impl System {
             System::Other => "other",
         }
     }
+
+    /// `file_stem`in tersi (parts.json'daki `system` alanı).
+    pub fn from_stem(s: &str) -> Option<System> {
+        System::ALL.into_iter().find(|x| x.file_stem() == s)
+    }
 }
 
 /// Tek bir anatomik parça (parts.json satırı).
@@ -118,6 +125,11 @@ impl TermTable {
             .get(&(id.clone(), Lang::En))
             .map(|t| (t.name.as_str(), lang != Lang::En))
     }
+
+    /// Tüm kayıtlar (sıra belirsiz).
+    pub fn iter(&self) -> impl Iterator<Item = (&FmaId, Lang, &Term)> {
+        self.terms.iter().map(|((id, lang), t)| (id, *lang, t))
+    }
 }
 
 #[cfg(test)]
@@ -128,9 +140,23 @@ mod tests {
     fn falls_back_to_english() {
         let mut t = TermTable::default();
         let id = FmaId("FMA7088".into());
-        t.insert(id.clone(), Lang::En, Term { name: "Heart".into(), ..Default::default() });
+        t.insert(
+            id.clone(),
+            Lang::En,
+            Term {
+                name: "Heart".into(),
+                ..Default::default()
+            },
+        );
         assert_eq!(t.name(&id, Lang::Tr), Some(("Heart", true)));
-        t.insert(id.clone(), Lang::Tr, Term { name: "Kalp".into(), ..Default::default() });
+        t.insert(
+            id.clone(),
+            Lang::Tr,
+            Term {
+                name: "Kalp".into(),
+                ..Default::default()
+            },
+        );
         assert_eq!(t.name(&id, Lang::Tr), Some(("Kalp", false)));
     }
 }

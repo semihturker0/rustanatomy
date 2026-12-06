@@ -1,17 +1,19 @@
 //! rustanatomy: 3D anatomi atlası (Bevy + egui).
 //!
-//! Faz 2, adım 1: iskeleti yükle, orbit kamera, yan panel.
-//! Varlıklar `anatomy-prep` çıktısıdır: <workspace>/assets/models/<sistem>.glb (bkz. docs/mimari.md).
+//! Varlıklar `anatomy-prep` çıktısıdır: <workspace>/assets/models/<sistem>.glb, parts.json,
+//! terms.json (bkz. docs/mimari.md). Panel şimdilik tek pencere; arayüz düzeni sonra elden geçecek.
 
 mod camera;
 mod data;
+mod layers;
 mod picking;
 
 use anatomy_core::{Lang, System};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use camera::{OrbitCamera, OrbitCameraPlugin};
-use data::{DataPlugin, Parts, Terms};
+use data::{DataPlugin, Parts, Search, Terms};
+use layers::{LayerState, Layers, LayersPlugin};
 use picking::{Selection, SelectionPlugin, ViewMode};
 
 /// Masaüstünde workspace kökündeki assets/; web'de sayfanın yanındaki assets/.
@@ -22,6 +24,9 @@ const ASSET_DIR: &str = "assets";
 
 /// Vücudun yaklaşık merkezi (glTF koordinatları, metre): boy ~1,7 m, Y yukarı.
 const BODY_CENTER: Vec3 = Vec3::new(0.0, 0.85, 0.1);
+
+/// Arama sonuç listesinin uzunluğu.
+const SEARCH_LIMIT: usize = 8;
 
 fn main() {
     App::new()
@@ -49,6 +54,7 @@ fn main() {
             OrbitCameraPlugin,
             DataPlugin,
             SelectionPlugin,
+            LayersPlugin,
         ))
         .insert_resource(UiLang(Lang::En))
         .insert_resource(ClearColor(Color::srgb(0.12, 0.13, 0.15)))
@@ -61,8 +67,9 @@ fn main() {
         .run();
 }
 
-fn setup(mut commands: Commands, assets: Res<AssetServer>) {
+fn setup(mut commands: Commands) {
     // Işık kameraya bağlı: model hangi açıdan bakılırsa bakılsın önden aydınlanır.
+    // Modeller layers.rs'ten yüklenir (açılışta yalnız iskelet).
     commands
         .spawn((
             Camera3d::default(),
@@ -82,11 +89,6 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>) {
             },
             Transform::from_xyz(0.3, 0.5, 0.0).looking_at(Vec3::NEG_Z, Vec3::Y),
         ));
-
-    let path = format!("models/{}.glb", System::Skeletal.file_stem());
-    commands.spawn(WorldAssetRoot(
-        assets.load(GltfAssetLabel::Scene(0).from_asset(path)),
-    ));
 }
 
 /// Seçili arayüz/terim dili.
@@ -102,20 +104,124 @@ fn lang_label(l: Lang) -> &'static str {
     }
 }
 
+/// Sistem adları. Japonca font gelene kadar Japonca'da İngilizce gösterilir.
+fn system_label(s: System, lang: Lang) -> &'static str {
+    let tr = lang == Lang::Tr;
+    match s {
+        System::Skeletal => {
+            if tr {
+                "İskelet"
+            } else {
+                "Skeletal"
+            }
+        }
+        System::Muscular => {
+            if tr {
+                "Kas"
+            } else {
+                "Muscular"
+            }
+        }
+        System::Nervous => {
+            if tr {
+                "Sinir"
+            } else {
+                "Nervous"
+            }
+        }
+        System::Cardiovascular => {
+            if tr {
+                "Dolaşım"
+            } else {
+                "Cardiovascular"
+            }
+        }
+        System::Respiratory => {
+            if tr {
+                "Solunum"
+            } else {
+                "Respiratory"
+            }
+        }
+        System::Digestive => {
+            if tr {
+                "Sindirim"
+            } else {
+                "Digestive"
+            }
+        }
+        System::Urinary => {
+            if tr {
+                "Üriner"
+            } else {
+                "Urinary"
+            }
+        }
+        System::Reproductive => {
+            if tr {
+                "Üreme"
+            } else {
+                "Reproductive"
+            }
+        }
+        System::Sensory => {
+            if tr {
+                "Duyu (göz)"
+            } else {
+                "Sensory (eye)"
+            }
+        }
+        System::Endocrine => {
+            if tr {
+                "Endokrin"
+            } else {
+                "Endocrine"
+            }
+        }
+        System::Integumentary => {
+            if tr {
+                "Deri"
+            } else {
+                "Integumentary"
+            }
+        }
+        System::Other => {
+            if tr {
+                "Diğer"
+            } else {
+                "Other"
+            }
+        }
+    }
+}
+
+/// Arama kutusunun metni (kareler arasında kalır).
+#[derive(Default)]
+struct SearchText(String);
+
+#[allow(clippy::too_many_arguments)]
 fn side_panel(
     mut contexts: EguiContexts,
     mut lang: ResMut<UiLang>,
     mut selection: ResMut<Selection>,
     mut mode: ResMut<ViewMode>,
+    mut layers: ResMut<Layers>,
+    assets: Res<AssetServer>,
     parts: Res<Parts>,
     terms: Res<Terms>,
+    search: Res<Search>,
+    mut query: Local<SearchText>,
     mut cams: Query<&mut OrbitCamera>,
 ) -> Result {
+    let lang_now = lang.0;
+    // Seç + sistemini aç + odakla (arama sonucu ve "Odakla" düğmesi).
+    let mut go_to: Option<String> = None;
+
     // Köşeye sabit, katlanabilir pencere: telefonda modeli kapatmasın diye katlanabilir.
     egui::Window::new("rustanatomy")
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
         .resizable(false)
-        .default_width(260.0)
+        .default_width(270.0)
         .show(contexts.ctx_mut()?, |ui| {
             ui.horizontal(|ui| {
                 for l in Lang::ALL {
@@ -124,20 +230,96 @@ fn side_panel(
             });
             ui.separator();
 
+            // Arama
+            ui.add(
+                egui::TextEdit::singleline(&mut query.0)
+                    .hint_text("Ara: femur, kalça, heart…")
+                    .desired_width(f32::INFINITY),
+            );
+            if !query.0.trim().is_empty() {
+                let hits = search.0.query(&query.0, SEARCH_LIMIT);
+                if hits.is_empty() {
+                    ui.small("Sonuç yok.");
+                }
+                for id in hits {
+                    let sys = parts
+                        .0
+                        .get(&id.0)
+                        .and_then(|p| System::from_stem(&p.system));
+                    let label = format!(
+                        "{}  ·  {}",
+                        terms.name(&id.0, lang_now).0,
+                        sys.map_or("?", |s| system_label(s, lang_now))
+                    );
+                    if ui
+                        .selectable_label(selection.0.as_deref() == Some(id.0.as_str()), label)
+                        .clicked()
+                    {
+                        go_to = Some(id.0.clone());
+                    }
+                }
+            }
+            ui.separator();
+
+            // Sistemler
+            egui::CollapsingHeader::new(if lang_now == Lang::Tr {
+                "Sistemler"
+            } else {
+                "Systems"
+            })
+            .default_open(false)
+            .show(ui, |ui| {
+                for sys in System::ALL {
+                    let count = parts
+                        .0
+                        .values()
+                        .filter(|p| p.system == sys.file_stem())
+                        .count();
+                    if count == 0 {
+                        continue;
+                    }
+                    let mut on = layers.is_visible(sys);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .checkbox(
+                                &mut on,
+                                format!("{} ({count})", system_label(sys, lang_now)),
+                            )
+                            .changed()
+                        {
+                            layers.set(sys, on);
+                        }
+                        match layers.state(sys, &assets) {
+                            LayerState::Loading => {
+                                ui.small("yükleniyor…");
+                            }
+                            LayerState::Failed => {
+                                ui.small("yüklenemedi");
+                            }
+                            LayerState::Off | LayerState::Ready => {}
+                        }
+                    });
+                }
+            });
+            ui.separator();
+
+            // Seçili parça
             match selection.0.clone() {
                 None => {
-                    ui.label("Bir parçaya tıkla.");
+                    ui.label("Bir parçaya tıkla ya da ara.");
                 }
                 Some(fma) => {
-                    let (name, missing) = terms.name(&fma, lang.0);
+                    let (name, missing) = terms.name(&fma, lang_now);
                     ui.heading(name);
                     if missing {
                         ui.small("(bu dilde çeviri yok, İngilizce gösteriliyor)");
                     }
                     if let Some(p) = parts.0.get(&fma) {
-                        ui.label(format!("sistem: {}", p.system));
+                        if let Some(s) = System::from_stem(&p.system) {
+                            ui.label(format!("sistem: {}", system_label(s, lang_now)));
+                        }
                         if let Some(parent) = &p.parent {
-                            ui.label(format!("üst yapı: {}", terms.name(parent, lang.0).0));
+                            ui.label(format!("üst yapı: {}", terms.name(parent, lang_now).0));
                         }
                     }
                     ui.small(format!(
@@ -145,15 +327,8 @@ fn side_panel(
                         parts.0.get(&fma).map_or(0, |p| p.files.len())
                     ));
                     ui.horizontal(|ui| {
-                        if let Some(p) = parts.0.get(&fma) {
-                            if ui.button("Odakla").clicked() {
-                                if let Ok(mut cam) = cams.single_mut() {
-                                    let (min, max) = (Vec3::from(p.min), Vec3::from(p.max));
-                                    cam.target = (min + max) / 2.0;
-                                    // Kutunun en uzun kenarı ekranı rahat dolduracak kadar uzaklık.
-                                    cam.distance = ((max - min).max_element() * 2.5).max(0.08);
-                                }
-                            }
+                        if ui.button("Odakla").clicked() {
+                            go_to = Some(fma.clone());
                         }
                         if ui.button("Seçimi kaldır (Esc)").clicked() {
                             selection.0 = None;
@@ -177,5 +352,21 @@ fn side_panel(
             ui.small("Sol sürükle: döndür · Sağ: kaydır · Tekerlek / iki parmak: yakınlaştır");
             ui.small("BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)");
         });
+
+    if let Some(fma) = go_to {
+        if let Some(p) = parts.0.get(&fma) {
+            if let Some(s) = System::from_stem(&p.system) {
+                if !layers.is_visible(s) {
+                    layers.set(s, true); // kapalı sistemdeki parça seçilince sistemi aç
+                }
+            }
+            if let Ok(mut cam) = cams.single_mut() {
+                cam.focus(Vec3::from(p.min), Vec3::from(p.max));
+            }
+        }
+        if selection.0.as_deref() != Some(fma.as_str()) {
+            selection.0 = Some(fma);
+        }
+    }
     Ok(())
 }

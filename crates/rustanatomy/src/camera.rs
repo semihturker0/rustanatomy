@@ -22,6 +22,14 @@ pub struct OrbitCamera {
     pub distance: f32,
 }
 
+impl OrbitCamera {
+    /// Sınır kutusunu (glTF koordinatları, metre) ekranı rahat dolduracak şekilde ortala.
+    pub fn focus(&mut self, min: Vec3, max: Vec3) {
+        self.target = (min + max) / 2.0;
+        self.distance = ((max - min).max_element() * 2.5).clamp(0.08, MAX_DISTANCE);
+    }
+}
+
 const ORBIT_SPEED: f32 = 0.006; // radyan / piksel
 const PAN_SPEED: f32 = 0.0012; // mesafe başına / piksel
 const MIN_DISTANCE: f32 = 0.05;

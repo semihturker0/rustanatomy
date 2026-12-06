@@ -30,9 +30,12 @@ Faz 2 tamam (6 Ara 2026), kullanıcının tarayıcı denemesi bekleniyor. Açık
 Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
 
 ## Faz 3 - Terimler ve arama
-- [ ] dil seçimi, eksik çeviri işareti
-- [ ] arama -> kameraya odakla
-- [ ] tembel sistem yükleme
+- [x] dil seçimi, eksik çeviri işareti (Faz 2'de yapıldı)
+- [x] arama -> seç + odakla (`anatomy-core::search`: tüm diller + eş anlamlılar, Türkçe karakter
+  duyarsız; kapalı sistemdeki sonuç sistemi açar; tarayıcıda denenmedi)
+- [x] tembel sistem yükleme (`layers.rs`: ilk açılışta yükle, kapatınca gizle; tarayıcıda denenmedi)
+- [ ] Japonca font (CJK; kaynak ve boyut kararı bekliyor)
+- [ ] Türkçe / Japonca terim tabloları (kaynak kararı bekliyor)
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"
