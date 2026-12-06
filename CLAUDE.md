@@ -26,14 +26,22 @@ Hedef: tarayıcıda ve eski cihazlarda hafif, hızlı; öğrenciye yönelik.
 - Görüntüleyici: `cargo run -p rustanatomy` (masaüstü) · `cd crates/rustanatomy && trunk serve` (web)
 - Görsel denetim (ekran/GPU yok): `LAVAPIPE_DIR=... scripts/snapshot.sh out.png --layers skeletal` (bkz. snapshot.rs)
 
-## Durum (6 Ara 2026)
-Faz 1 bitti: `anatomy-prep` 12 sistem .glb (toplam 55 MB, en büyük 9,3 MB) + parts.json + terms.json üretiyor.
-Sistem ataması `element_parts`'tan (inclusion ağacından değil); kökler `systems.rs`'te, öncelik sıralı.
-Sadeleştirme saf Rust (`simplify.rs`, QEM); kullanıcı kararı: harici C/C++ (meshopt) yok.
-Faz 2 sürüyor: bevy 0.20.1 + bevy_egui 0.43.1 (sabit; yükseltme ayrı iş), ses/gamepad kapalı.
-Kendi orbit kameramız (`camera.rs`, fare + dokunmatik); bevy'nin pan_orbit_camera'sı dokunmatik desteklemiyor.
-Geliştirme sunucusunda ekran/GPU yok: görsel kontrol web (trunk) üzerinden, kullanıcının tarayıcısında.
-`anatomy-core::Part` henüz parts.json ile eşlenmedi (yükleyiciyle birlikte).
+## Durum (7 Ara 2026)
+Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritasi.md` (en altta "Kadın beden planı"
+ve "Yapılacaklar").
+- Veri hattı: BodyParts3D erkek (12 sistem) + HRA v1.2 kadın üreme (`female_reproductive`, ayrı beden).
+  Saf Rust sadeleştirme (`simplify.rs`, QEM; harici C/C++ yok, kullanıcı kararı) ve AO (`ao.rs`).
+  Renkler sRGB tanımlanır, glTF'ye doğrusal yazılır.
+- Görüntüleyici: bevy 0.20.1 + bevy_egui 0.43.1 (sabit), seçim/ad/arama/katmanlar/Gizle/X-ray/Deri saydam,
+  Beden: Erkek / Kadın üreme. Kendi orbit kameramız (dokunmatik). Gölge çalışmıyor, panelden kaldırıldı.
+- Görsel denetim: `--snapshot` + `scripts/snapshot.sh` (yazılımsal Vulkan). Görsel değişikliği kullanıcıya
+  göstermeden önce ekran görüntüsüyle kontrol et.
+- Sıradaki (kullanıcının seçtiği sıra): (1) HRA güncel kadın setinden tam kadın beden (`data/raw/hra-female`,
+  44 GLB, indirildi; hepsi ortak beden koordinatında: metre, Y yukarı, +Z ön, doğrulandı), (2) VHF bacak seti
+  (`data/raw/vhf-legs/final-stl.zip`, site otomatik indirmeyi 403 ile engelliyor; kullanıcı elle yükleyecek),
+  pelvisler üst üste oturtularak (ICP) yerleştirilecek, (3) üst gövde iskelet/kas erkekten uyarlanacak
+  ("yaklaşık" işaretli; tıp hocalarına danışılacak), sonra doku 2. ve 3. adımlar.
+- `anatomy-core::Part` henüz parts.json ile eşlenmedi.
 
 ## Git
 Depo public (github.com/semihturker0/rustanatomy). Commit yazarı kullanıcı; Co-Authored-By satırı yok.
