@@ -9,6 +9,7 @@
 //! - X-ray: seçili olmayanlar kendi renklerinin yarı saydam kopyasıyla çizilir.
 
 use crate::camera::DragDistance;
+use crate::data::Parts;
 use bevy::gltf::GltfMeshName;
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
@@ -41,6 +42,11 @@ pub enum ViewMode {
 /// X-ray'da saydamlık (0 = görünmez, 1 = opak).
 const XRAY_ALPHA: f32 = 0.12;
 
+/// Deri yarı saydam mı (seçimden bağımsız). Deriye çok yakın damar ve fasyalar derinin üstüne
+/// taşabiliyor (kaynak veri); deri saydamken hem bu görünmez hem iç yapılar görünür.
+#[derive(Resource, Default, PartialEq)]
+pub struct SkinXRay(pub bool);
+
 /// Özgün materyal -> yarı saydam kopyası (sistem başına bir kez üretilir).
 #[derive(Resource, Default)]
 struct XRayMaterials(HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>);
@@ -53,6 +59,7 @@ impl Plugin for SelectionPlugin {
             .init_resource::<Selection>()
             .init_resource::<ViewMode>()
             .init_resource::<XRayMaterials>()
+            .init_resource::<SkinXRay>()
             .add_systems(Startup, create_highlight)
             .add_systems(Update, (remember_base, clear_on_escape, apply_view).chain())
             .add_observer(on_click);
@@ -107,9 +114,12 @@ fn remember_base(mut commands: Commands, new: NewMeshes) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_view(
     selection: Res<Selection>,
     mode: Res<ViewMode>,
+    skin: Res<SkinXRay>,
+    parts: Res<Parts>,
     highlight: Res<HighlightMaterial>,
     mut xray: ResMut<XRayMaterials>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -122,7 +132,12 @@ fn apply_view(
     )>,
 ) {
     // Seçim ya da mod değişince ya da yeni sistem yüklenince.
-    if !selection.is_changed() && !mode.is_changed() && added.is_empty() {
+    if !selection.is_changed()
+        && !mode.is_changed()
+        && !skin.is_changed()
+        && !parts.is_changed()
+        && added.is_empty()
+    {
         return;
     }
     let selected = selection.0.as_deref();
@@ -136,6 +151,15 @@ fn apply_view(
                 Visibility::Inherited,
             ),
             _ => (base.0.clone(), Visibility::Inherited),
+        };
+        let is_skin = parts
+            .0
+            .get(&name.0)
+            .is_some_and(|p| p.system == "integumentary");
+        let want = if skin.0 && is_skin && !is_selected && vis != Visibility::Hidden {
+            xray_of(&base.0, &mut xray, &mut materials)
+        } else {
+            want
         };
         if material.0 != want {
             material.0 = want;

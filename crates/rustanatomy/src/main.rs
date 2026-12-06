@@ -7,6 +7,8 @@ mod camera;
 mod data;
 mod layers;
 mod picking;
+#[cfg(not(target_arch = "wasm32"))]
+mod snapshot;
 
 use anatomy_core::{Lang, System};
 use bevy::light::CascadeShadowConfigBuilder;
@@ -15,7 +17,7 @@ use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use camera::{OrbitCamera, OrbitCameraPlugin};
 use data::{DataPlugin, Parts, Search, Terms};
 use layers::{LayerState, Layers, LayersPlugin};
-use picking::{Selection, SelectionPlugin, ViewMode};
+use picking::{Selection, SelectionPlugin, SkinXRay, ViewMode};
 
 /// Masaüstünde workspace kökündeki assets/; web'de sayfanın yanındaki assets/.
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,48 +32,89 @@ const BODY_CENTER: Vec3 = Vec3::new(0.0, 0.85, 0.1);
 const SEARCH_LIMIT: usize = 8;
 
 fn main() {
-    App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(AssetPlugin {
-                    file_path: ASSET_DIR.into(),
-                    // .meta dosyamız yok. Web sunucuları (trunk dahil) olmayan dosyaya 404 yerine
-                    // index.html döndürebiliyor; Bevy onu meta sanıp yüklemeyi bırakıyordu.
-                    meta_check: bevy::asset::AssetMetaCheck::Never,
-                    ..default()
-                })
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "rustanatomy".into(),
-                        canvas: Some("#bevy".into()),
-                        fit_canvas_to_parent: true,
-                        ..default()
-                    }),
-                    ..default()
-                }),
-        )
-        .add_plugins((
-            EguiPlugin::default(),
-            OrbitCameraPlugin,
-            DataPlugin,
-            SelectionPlugin,
-            LayersPlugin,
-        ))
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(args) = snapshot::parse() {
+        run_snapshot(args);
+        return;
+    }
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(asset_plugin()).set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "rustanatomy".into(),
+            canvas: Some("#bevy".into()),
+            fit_canvas_to_parent: true,
+            ..default()
+        }),
+        ..default()
+    }))
+    .add_plugins(EguiPlugin::default())
+    .add_systems(Startup, setup)
+    .add_systems(EguiPrimaryContextPass, side_panel);
+    add_common(&mut app);
+    app.run();
+}
+
+fn asset_plugin() -> AssetPlugin {
+    AssetPlugin {
+        file_path: ASSET_DIR.into(),
+        // .meta dosyamız yok. Web sunucuları (trunk dahil) olmayan dosyaya 404 yerine
+        // index.html döndürebiliyor; Bevy onu meta sanıp yüklemeyi bırakıyordu.
+        meta_check: bevy::asset::AssetMetaCheck::Never,
+        ..default()
+    }
+}
+
+/// Pencereli uygulama ile ekran görüntüsü modunun ortak parçaları.
+fn add_common(app: &mut App) {
+    app.add_plugins((OrbitCameraPlugin, DataPlugin, SelectionPlugin, LayersPlugin))
         .insert_resource(UiLang(Lang::En))
         .insert_resource(ClearColor(Color::srgb(0.12, 0.13, 0.15)))
-        // Ortam ışığı düşük: hacmi yönlü ışıklar versin (aksi hâlde model düz görünür).
+        // Ortam ışığı modelin karanlık kalmaması için yeterli; hacmi yönlü ışıklar verir.
         .insert_resource(GlobalAmbientLight {
-            brightness: 120.0,
+            brightness: 220.0,
             ..default()
         })
         .insert_resource(Shadows(false))
-        .add_systems(Startup, setup)
-        .add_systems(Update, apply_shadows)
-        .add_systems(EguiPrimaryContextPass, side_panel)
-        .run();
+        .add_systems(Update, apply_shadows);
 }
 
-/// Gölge isteğe bağlı: eski cihazda pahalı, varsayılan kapalı.
+/// `--snapshot`: pencere yok, kamera resme çizer, PNG kaydedip çıkar (bkz. snapshot.rs).
+#[cfg(not(target_arch = "wasm32"))]
+fn run_snapshot(args: snapshot::SnapshotArgs) {
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(asset_plugin())
+            .set(WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..default()
+            })
+            .disable::<bevy::winit::WinitPlugin>(),
+    )
+    .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
+        std::time::Duration::from_secs_f64(1.0 / 30.0),
+    ))
+    .add_plugins(snapshot::SnapshotPlugin)
+    .insert_resource(args)
+    .add_systems(Startup, setup_snapshot);
+    add_common(&mut app);
+    app.run();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn setup_snapshot(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    args: Res<snapshot::SnapshotArgs>,
+) {
+    let (target, handle) = snapshot::target(&mut images, &args);
+    commands.insert_resource(snapshot::SnapshotImage(handle));
+    spawn_camera(&mut commands, Some(target));
+}
+
+/// Gölge: panelden kaldırıldı (tarayıcıda rengi söndürüyordu, sebep araştırılıyor);
+/// yalnız ekran görüntüsü modunda `--shadows` ile denenir.
 #[derive(Resource, PartialEq)]
 struct Shadows(bool);
 
@@ -80,55 +123,63 @@ struct Shadows(bool);
 struct KeyLight;
 
 fn setup(mut commands: Commands) {
+    spawn_camera(&mut commands, None);
+}
+
+/// Kamera ve ona bağlı ışıklar. `target`: ekran görüntüsü modunda resim hedefi.
+fn spawn_camera(commands: &mut Commands, target: Option<bevy::camera::RenderTarget>) {
     // Üç noktalı ışık, hepsi kameraya bağlı: model hangi açıdan bakılırsa bakılsın aynı aydınlanır.
     // Ana ışık sağ üstten, dolgu soldan (gölgeleri yumuşatır), arka ışık arkadan (kenarları ayırır).
     // Modeller layers.rs'ten yüklenir (açılışta yalnız iskelet).
-    commands
-        .spawn((
-            Camera3d::default(),
-            OrbitCamera {
-                target: BODY_CENTER,
-                yaw: 0.0,
-                pitch: 0.0,
-                distance: 2.4,
+    let mut cam = commands.spawn((
+        Camera3d::default(),
+        OrbitCamera {
+            target: BODY_CENTER,
+            yaw: 0.0,
+            pitch: 0.0,
+            distance: 2.4,
+        },
+        Transform::default(),
+    ));
+    if let Some(t) = target {
+        cam.insert(t);
+    }
+    cam.with_children(|cam| {
+        cam.spawn((
+            KeyLight,
+            DirectionalLight {
+                illuminance: 7000.0,
+                shadow_maps_enabled: false,
+                ..default()
             },
-            Transform::default(),
-        ))
-        .with_children(|cam| {
-            cam.spawn((
-                KeyLight,
-                DirectionalLight {
-                    illuminance: 5500.0,
-                    shadow_maps_enabled: false,
-                    ..default()
-                },
-                // Sahne ~2 m: tek kademe ve kısa mesafe gölgeyi keskin tutar.
-                CascadeShadowConfigBuilder {
-                    num_cascades: 1,
-                    minimum_distance: 0.01,
-                    maximum_distance: 6.0,
-                    ..default()
-                }
-                .build(),
-                Transform::from_xyz(0.35, 0.5, 0.0).looking_at(Vec3::NEG_Z, Vec3::Y),
-            ));
-            cam.spawn((
-                DirectionalLight {
-                    illuminance: 1800.0,
-                    color: Color::srgb(0.9, 0.93, 1.0), // hafif soğuk dolgu
-                    ..default()
-                },
-                Transform::default().looking_to(Vec3::new(0.7, 0.15, -1.0), Vec3::Y),
-            ));
-            cam.spawn((
-                DirectionalLight {
-                    illuminance: 2600.0,
-                    ..default()
-                },
-                // Arkadan kameraya doğru, biraz yukarıdan.
-                Transform::default().looking_to(Vec3::new(-0.2, -0.45, 1.0), Vec3::Y),
-            ));
-        });
+            // Sahne ~2 m: tek kademe ve kısa mesafe gölgeyi keskin tutar.
+            CascadeShadowConfigBuilder {
+                num_cascades: 1,
+                minimum_distance: 0.01,
+                maximum_distance: 6.0,
+                ..default()
+            }
+            .build(),
+            // Sağ üstten ~45°: önden gelen ışık hacmi yok eder, yandan gelen girinti ve çıkıntıyı gösterir.
+            Transform::default().looking_to(Vec3::new(-0.55, -0.6, -0.6), Vec3::Y),
+        ));
+        cam.spawn((
+            DirectionalLight {
+                illuminance: 2200.0,
+                color: Color::srgb(0.9, 0.93, 1.0), // hafif soğuk dolgu
+                ..default()
+            },
+            Transform::default().looking_to(Vec3::new(0.75, 0.1, -0.5), Vec3::Y),
+        ));
+        cam.spawn((
+            DirectionalLight {
+                illuminance: 2500.0,
+                ..default()
+            },
+            // Arkadan kameraya doğru, biraz yukarıdan.
+            Transform::default().looking_to(Vec3::new(-0.2, -0.45, 1.0), Vec3::Y),
+        ));
+    });
 }
 
 fn apply_shadows(shadows: Res<Shadows>, mut lights: Query<&mut DirectionalLight, With<KeyLight>>) {
@@ -272,12 +323,12 @@ fn side_panel(
     mut lang: ResMut<UiLang>,
     mut selection: ResMut<Selection>,
     mut mode: ResMut<ViewMode>,
+    mut skin: ResMut<SkinXRay>,
     mut layers: ResMut<Layers>,
     assets: Res<AssetServer>,
     parts: Res<Parts>,
     terms: Res<Terms>,
     search: Res<Search>,
-    mut shadows: ResMut<Shadows>,
     mut query: Local<SearchText>,
     mut cams: Query<&mut OrbitCamera>,
 ) -> Result {
@@ -312,6 +363,11 @@ fn side_panel(
                     switch_body = Some(true);
                 }
             });
+            // Deri saydam: iç yapılar görünür, deriye taşan damar/fasya sorunu da kaybolur.
+            let mut s = skin.0;
+            if ui.checkbox(&mut s, if tr { "Deri saydam" } else { "Transparent skin" }).changed() {
+                skin.0 = s;
+            }
             ui.separator();
 
             // Arama
@@ -435,10 +491,6 @@ fn side_panel(
 
             ui.separator();
             ui.small("Sol sürükle: döndür · Sağ: kaydır · Tekerlek / iki parmak: yakınlaştır");
-            let mut s = shadows.0;
-            if ui.checkbox(&mut s, if tr { "Gölge (eski cihazda kapalı tut)" } else { "Shadows (keep off on old devices)" }).changed() {
-                shadows.0 = s;
-            }
             if female_now {
                 ui.small("Human Reference Atlas, HuBMAP CCF 3D Reference Object Library v1.2, CC BY 4.0 (değiştirildi)");
             } else {

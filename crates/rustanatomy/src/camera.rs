@@ -11,7 +11,7 @@
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
-use bevy_egui::input::egui_wants_any_pointer_input;
+use bevy_egui::input::EguiWantsInput;
 
 /// Hedef noktanın etrafında dönen kamera. Açılar radyan, mesafe metre.
 #[derive(Component)]
@@ -47,7 +47,7 @@ impl Plugin for OrbitCameraPlugin {
             Update,
             (
                 track_drag,
-                orbit_input.run_if(not(egui_wants_any_pointer_input)),
+                orbit_input.run_if(pointer_free),
                 apply_transform,
             )
                 .chain(),
@@ -130,4 +130,9 @@ fn track_drag(
         drag.0 += motion.delta.length();
     }
     drag.0 += touches.iter().map(|t| t.delta().length()).sum::<f32>();
+}
+
+/// İşaretçi egui panelinde değil mi? egui yoksa (ekran görüntüsü modu) her zaman serbest.
+fn pointer_free(egui: Option<Res<EguiWantsInput>>) -> bool {
+    egui.is_none_or(|e| !e.wants_any_pointer_input())
 }

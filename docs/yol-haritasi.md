@@ -38,8 +38,11 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
 - [ ] Türkçe / Japonca terim tabloları (kaynak kararı bekliyor)
 - [x] kadın üreme organları, ayrı beden (HRA v1.2: uterus, ovaryum, fallop tüpü, pelvis; `hra.rs`;
   "Beden: Erkek / Kadın üreme"; tarayıcıda denenmedi)
-- [x] görüntü: üç noktalı ışık, sistem başına 5 ton, sisteme göre pürüzlülük, isteğe bağlı gölge
-  (tarayıcıda denenmedi)
+- [x] görüntü: renkler sRGB->doğrusal düzeltildi, açılı üç noktalı ışık, sistem başına 5 ton, sisteme göre
+  pürüzlülük, "Deri saydam" düğmesi; ekran görüntüsüyle (lavapipe) doğrulandı. Gölge çalışmıyor, panelden kalktı.
+- [x] "Diğer" 63 -> 20 kavram (tendon/fasya kasa, gırtlak zarları solunuma, bağlar iskelete)
+- [x] `--snapshot` modu + `scripts/snapshot.sh`: ekransız sunucuda görsel denetim (Mesa lavapipe)
+- [ ] tam kadın beden (kas + iskelet): açık kaynak araştırıldı, karar bekliyor
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"

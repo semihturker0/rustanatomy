@@ -23,7 +23,8 @@ Hedef: tarayıcıda ve eski cihazlarda hafif, hızlı; öğrenciye yönelik.
 
 ## Komutlar
 - `cargo test` · `bash scripts/fetch-data.sh` · `cargo run --release -p anatomy-prep -- data/raw assets` (~1 dk)
-- Görüntüleyici: `cargo run -p rustanatomy` (masaüstü) · `cd crates/rustanatomy && trunk serve` (web, 8080)
+- Görüntüleyici: `cargo run -p rustanatomy` (masaüstü) · `cd crates/rustanatomy && trunk serve` (web)
+- Görsel denetim (ekran/GPU yok): `LAVAPIPE_DIR=... scripts/snapshot.sh out.png --layers skeletal` (bkz. snapshot.rs)
 
 ## Durum (6 Ara 2026)
 Faz 1 bitti: `anatomy-prep` 12 sistem .glb (toplam 55 MB, en büyük 9,3 MB) + parts.json + terms.json üretiyor.

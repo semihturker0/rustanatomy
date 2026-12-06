@@ -377,7 +377,8 @@ fn materials(s: System) -> Vec<glb::MaterialSpec> {
     SHADE_FACTORS
         .iter()
         .map(|k| glb::MaterialSpec {
-            color: c.map(|x| (x * k).min(1.0)),
+            // Ton sRGB'de uygulanır (göze eşit adımlar), glTF doğrusal renk ister.
+            color: c.map(|x| srgb_to_linear((x * k).min(1.0))),
             roughness: roughness(s),
         })
         .collect()
@@ -407,7 +408,16 @@ fn roughness(s: System) -> f32 {
     }
 }
 
-/// Sistem renkleri (doğrusal RGB). Görüntüleyici isterse değiştirir.
+// sRGB (0..1) -> doğrusal. glTF baseColorFactor doğrusaldır; renkler sRGB düşünülerek seçildi.
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Sistem renkleri, **sRGB** (ekranda görünen). Yazarken doğrusala çevrilir (`materials`).
 fn color(s: System) -> [f32; 3] {
     match s {
         System::FemaleReproductive => [0.82, 0.48, 0.62],

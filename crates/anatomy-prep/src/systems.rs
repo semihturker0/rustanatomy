@@ -92,6 +92,50 @@ pub const SYSTEM_ROOTS: &[Root] = &[
     r(Isa, "FMA7163", "skin", Integumentary),
     r(Isa, "FMA70752", "set of hairs", Integumentary),
     r(Isa, "FMA53667", "hair", Integumentary),
+    // "Diğer"de kalanlar (7 Ara 2026): her kök yalnız Other'daki OBJ'leri topluyor, başka sistemden almıyor.
+    // Tendon ve fasyalar kas, gırtlak zarları solunum, bağ ve zarlar iskelet (bağ dokusu) olarak.
+    r(Isa, "FMA9721", "tendon", Muscular),
+    r(Isa, "FMA46442", "tendinous arch of levator ani", Muscular),
+    r(Isa, "FMA51048", "iliotibial tract", Muscular),
+    r(Isa, "FMA57965", "zone of investing fascia", Muscular),
+    r(Isa, "FMA49071", "common tendinous ring", Muscular),
+    r(Isa, "FMA32555", "ascending part of trapezius", Muscular),
+    r(Isa, "FMA32557", "descending part of trapezius", Muscular),
+    r(Isa, "FMA55618", "pterygomandibular raphe", Muscular),
+    r(Isa, "FMA39988", "flexor retinaculum of wrist", Muscular),
+    r(Isa, "FMA55244", "vocal ligament", Respiratory),
+    r(Isa, "FMA55250", "conus elasticus", Respiratory),
+    r(Isa, "FMA55132", "thyrohyoid membrane", Respiratory),
+    r(Isa, "FMA86375", "ligament organ component", Skeletal),
+    r(Isa, "FMA54839", "interosseous membrane", Skeletal),
+    r(Isa, "FMA49143", "check ligament of lateral rectus", Sensory),
+    r(Isa, "FMA49146", "check ligament of medial rectus", Sensory),
+    r(
+        Isa,
+        "FMA225818",
+        "region of layer of wall of eyeball",
+        Sensory,
+    ),
+    r(
+        Isa,
+        "FMA50080",
+        "zone of middle cerebral artery",
+        Cardiovascular,
+    ),
+    r(
+        Isa,
+        "FMA50591",
+        "postcommunicating part of posterior cerebral artery",
+        Cardiovascular,
+    ),
+    r(Isa, "FMA50865", "trochlear nerve", Nervous),
+    r(Isa, "FMA45638", "subdivision of nervous system", Nervous),
+    r(
+        Isa,
+        "FMA242770",
+        "region of wall of ventricular system of neuraxis",
+        Nervous,
+    ),
 ];
 
 /// OBJ dosya kimliği (FJ...) -> sistem. Hiçbir köke düşmeyen `Other` olur.
