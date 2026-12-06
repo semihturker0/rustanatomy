@@ -1,0 +1,92 @@
+# Veri kaynakları
+
+Hangi 3D veri ve terim nereden alınır, lisansı ne. Durum: adresler 6 Aralık 2026'da
+kaynak sayfalarından okundu; BodyParts3D dosyaları aynı gün indirilip incelendi (bkz. 1.1).
+
+## 1. BodyParts3D 4.0 (ana kaynak)
+
+- Lisans: **CC BY 4.0** (2025'ten beri; eski sürümler CC BY-SA 2.1 JP idi; yalnızca 4.0 kullan).
+- Kimlik: `concept id` = **FMA** (Foundational Model of Anatomy) kimliği, `representation id` = 3D gösterim.
+- OBJ dosya adı = **element file id** (`FJ...`), representation id (`BP...`) değil. Ayrıntı: 1.1.
+- İsimler yalnızca **İngilizce**.
+
+| Dosya | Boyut | Ne işe yarar |
+|---|---|---|
+| `isa_BP3D_4.0_obj_99.zip` | 136 MB | IS-A ağacı, OBJ (%99 poligon azaltılmış, ~2234 dosya) |
+| `partof_BP3D_4.0_obj_99.zip` | 62 MB | PART-OF ağacı, OBJ |
+| `isa_parts_list_e.txt` / `partof_parts_list_e.txt` | 126 / 58 KB | concept id, representation id, İngilizce ad |
+| `isa_inclusion_relation_list.txt` / `partof_inclusion_relation_list.txt` | 203 / 90 KB | ebeveyn-çocuk ilişkisi (sistem ağacı buradan) |
+| `isa_element_parts.txt` / `partof_element_parts.txt` | 1.1 MB / 654 KB | bileşik organ -> hangi OBJ parçaları |
+
+Taban adres: `https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/`
+README: `https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/README_e.html`
+
+### 1.1 Dosya biçimleri (6 Ara 2026'da dosyalara bakılarak doğrulandı)
+
+Tüm `.txt` dosyaları: ASCII, **sekme ile ayrılmış**, LF satır sonu, ilk satır başlık.
+
+| Dosya | Sütunlar | Satır (başlık hariç) |
+|---|---|---|
+| `*_parts_list_e.txt` | `concept id` · `representation id` · `en` | partof 1368, isa 2905 |
+| `*_inclusion_relation_list.txt` | `parent id` · `parent name` · `child id` · `child name` | partof 1367, isa 2904 |
+| `*_element_parts.txt` | `concept id` · `name` · `element file id` | partof 17943 |
+
+Örnek: `FMA3734	BP10374	aorta` · `FMA3734	aorta	FMA3736	ascending aorta` · `FMA3734	aorta	FJ1931`
+
+**Zip içeriği:**
+- Tek klasör: `partof_BP3D_4.0_obj_99/` (1258 OBJ, açılınca 217 MB), `isa_BP3D_4.0_obj_99/` (2234 OBJ, 479 MB).
+- Ad deseni: `FJ<sayı>.obj` veya `FJ<sayı>M.obj` (regex `^FJ[0-9]+M?\.obj$`; istisna yok).
+- `M` eki: sol taraf parçası (ör. `FJ1423` right iliotibial tract, `FJ1423M` left). Ayna olduğu
+  sınır kutularından çıkarım; README'de yazmıyor.
+- partof OBJ'lerinin **hepsi** isa zip'inde de var ve geometri aynı (3 örnekte yorum dışı içerik
+  1258 OBJ'nin tamamında yorum dışı içerik bayt bayt eşit). Yani isa zip'i partof'u kapsar;
+  `fetch-data.sh` artık partof zip'ini indirmiyor.
+- Her `*_element_parts.txt` ile kendi zip'i birebir eşleşir (partof: 1258 = 1258).
+
+**Kavram - OBJ ilişkisi (isa zip, 2234 OBJ):** `Concept ID` tekil değil; 1659 kavramdan 231'i
+birden çok OBJ'den oluşur (en çok 17). 17 OBJ'nin başlığında Concept ID, Representation ID ve ad
+**boş** (`FJ1450`, `FJ1451` ...); kavramları `isa_element_parts`'ta onları içeren en dar kavramdan alınır.
+Tüm yüzler üçgen, `f a//a b//b c//c` (konum ve normal indeksi aynı). Toplam 6 681 030 üçgen;
+en büyük dosya `FJ2810` (skin) 102 467 köşe.
+
+**OBJ içeriği:** 14 satırlık `#` başlığı, ardından `v`, `vn`, `f`, bir `g`, bir `usemtl`. Birim mm.
+Başlıkta: `File ID`, `Representation ID`, `Build-up logic`, `Concept ID`, `English name`,
+`Bounds(mm): (x,y,z)-(x,y,z)`, `Volume(cm3)`. Sınır kutusu buradan okunabilir.
+
+### 1.2 Ağaç yapısı ve sistem eşlemesi (önemli)
+
+- `inclusion_relation` **tek ebeveynli bir ağaç** (çoklu ebeveyn yok). partof kökü
+  `FMA20394 human body`, isa kökü `FMA62955 anatomical entity`.
+- `element_parts` ise FMA'nın **çok ebeveynli** yapısını yansıtır: her kavram için tüm alt OBJ'leri
+  (geçişli) listeler. Örn. `FJ3153` (sternum parçası) hem `skeletal system` hem `thorax` hem
+  `chest wall` altında geçer. `human body` 1258 OBJ'nin hepsini içerir.
+- Sonuç: **Sistem ataması inclusion ağacından değil, `element_parts`'tan yapılmalı**
+  (OBJ -> "bu OBJ'yi içeren kök kavram var mı").
+- partof'ta `human body`'nin çocukları sistemler ve bölgeleri karışık içerir (head, right lower
+  limb, body proper, nervous system ...).
+- partof `FMA23881 skeletal system` yalnız 138 OBJ içerir ve **uzun kemikleri içermez** (femur,
+  humerus, tibia yalnız uzuv dallarında); ayrıca `skull` altında göz küresi, lens, gözyaşı bezi var.
+- isa `FMA5018 bone organ` 203 OBJ içerir; femur, humerus, patella, frontal, mandibula, hyoid dahil.
+  Bunların 199'u partof zip'inde de var.
+
+**Öneri (eski önerinin yerine):** Sistemleri isa + partof `element_parts` birlikte belirlesin;
+iskelet için isa `bone organ`. Geometri için yalnız isa zip'i yeter.
+
+## 2. Terimler (en / ja / tr)
+
+| Dil | Kaynak | Durum |
+|---|---|---|
+| İngilizce | BodyParts3D parts list | hazır |
+| Japonca | Aday: BodyParts3D Japonca sitesi (`/jp/bodyparts3d/`), Anatomography; ya da TA2 (Terminologia Anatomica 2) | **doğrulanmadı**, lisansı da bakılmalı |
+| Türkçe | Aday: Türk Anatomi ve Klinik Anatomi Derneği terim listeleri, ders kitapları; elle derleme | **kaynak yok**; arkadaşların katkısıyla doldurulacak |
+| Latince (ileride) | TA2 | sonra |
+
+Terimler FMA kimliğine bağlanır; bkz. `data/terms/README.md`.
+
+## 3. Sonra eklenebilecekler
+
+| Kaynak | İçerik | Lisans | Not |
+|---|---|---|---|
+| Human Reference Atlas (NIH HuBMAP), CCF 3D Reference Library | ayrıntılı organlar, hazır GLB | CC BY 4.0 | `https://hubmapconsortium.github.io/ccf/pages/ccf-3d-reference-library.html` |
+| Z-Anatomy | BodyParts3D'nin düzeltilmiş hâli, .blend | CC BY-SA 4.0; iç kulak (CC BY-NC-SA) ve böbrek (CC BY-NC) **ticari olmayan** | SA: türetilen dosyalar da CC BY-SA olur; NC parçaları ayrı tut |
+| Open Anatomy (SPL atlasları) | beyin, karın, diz, baş-boyun | 3D Slicer License, bölüm B (metni okunmadı) | bölge modülü olarak |

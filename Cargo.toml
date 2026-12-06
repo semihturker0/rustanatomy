@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/anatomy-core", "crates/anatomy-prep", "crates/rustanatomy"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+# Bevy derlemesi geliştirme sırasında çok yavaş olmasın diye bağımlılıklar optimize edilir.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Web paketi için küçük boyut.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+strip = true

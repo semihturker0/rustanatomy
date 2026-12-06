@@ -1,0 +1,10 @@
+[package]
+name = "rustanatomy"
+description = "3D anatomi atlası (Bevy + egui)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anatomy-core = { path = "../anatomy-core" }
+# Bkz. README.md: bevy ve bevy_egui uyumlu sürümlerle eklenecek.

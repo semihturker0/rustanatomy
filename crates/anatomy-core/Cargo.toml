@@ -1,0 +1,9 @@
+[package]
+name = "anatomy-core"
+description = "Ortak tipler: parça, sistem, dil, terim tablosu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Bilerek bağımlılıksız başlıyor. JSON için ileride: cargo add serde --features derive -p anatomy-core
+[dependencies]

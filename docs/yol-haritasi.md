@@ -1,0 +1,41 @@
+# Yol haritası
+
+Her faz sonunda çalışan bir şey olur. Durum: taslak.
+
+## Faz 0 - İskelet (bu taslak)
+- [x] Workspace, crate'ler, belgeler, indirme betiği
+- [x] `bash scripts/fetch-data.sh`, zip içeriğini incele, OBJ dosya adı desenini `docs/veri-kaynaklari.md`'ye yaz
+  (6 Ara 2026: desen `FJ<n>[M].obj`; sistem ataması `element_parts`'tan yapılmalı, bkz. veri-kaynaklari 1.2)
+
+## Faz 1 - Veri hazırlama (`anatomy-prep`)
+- [x] parts list + element parts okuma (`bp3d.rs`; inclusion ağacı sistem için kullanılmıyor)
+- [x] sistem eşlemesi (`systems.rs`, 50 kök, 12 sistem): 2234 OBJ'den 71'i (%3) `other`
+- [x] OBJ okuma (`obj.rs`, `tobj`) -> sistem başına `.glb` (`glb.rs`, `gltf-json`; düğüm = FMA id)
+- [x] `parts.json` (1659 kavram) ve `terms.json` üretimi
+- [x] boyut raporu: ham hâli 140 MB, 6,68 M üçgen (muscular 56 MB, cardiovascular 39 MB > 25 MB)
+- [x] boyut küçültme, saf Rust (`simplify.rs`): weld + QEM kenar daraltma, sistem başına 500 bin üçgen,
+  sistem içinde tek hata eşiği. Sonuç: **55 MB, 3,03 M üçgen, en büyük dosya 9,3 MB**;
+  ortalama sapma ≤ 0,15 mm; hacim değişimi ortanca %0,65, %95'lik %4,9
+
+Faz 1 bitti (6 Ara 2026). Görsel kontrol yapılmadı: Faz 2'de ilk iş.
+
+## Faz 2 - Görüntüleyici (MVP, masaüstü)
+- [ ] Bevy + egui, `skeletal.glb` yükle
+- [ ] orbit kamera (fare + dokunmatik)
+- [ ] tıkla -> parça adı (en/ja/tr), vurgula
+- [ ] izole et, X-ray (yarı saydam)
+
+## Faz 3 - Terimler ve arama
+- [ ] dil seçimi, eksik çeviri işareti
+- [ ] arama -> kameraya odakla
+- [ ] tembel sistem yükleme
+
+## Faz 4 - Öğrenme
+- [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"
+- [ ] kesit düzlemi
+- [ ] favoriler (yerel depolama)
+
+## Faz 5 - Dağıtım
+- [ ] web (WASM, `trunk`), statik barındırma
+- [ ] Windows / Linux paketleri (GitHub Actions)
+- [ ] Android

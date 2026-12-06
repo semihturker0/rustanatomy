@@ -1,0 +1,482 @@
+//! Kullanım: cargo run --release -p anatomy-prep -- <raw_dir> <assets_dir>
+//!
+//! Adımlar (Faz 1):
+//! 1. <raw_dir>/bodyparts3d/{isa,partof}_*.txt          -> adlar, kavram -> OBJ, ebeveyn
+//! 2. SYSTEM_ROOTS sırasıyla: bir OBJ'yi içeren ilk kök    -> System (çoklu ebeveyn olduğu için sıra önemli)
+//! 3. isa_BP3D_4.0_obj_99.zip içindeki FJ<n>[M].obj      -> kavram (başlıktaki Concept ID, boşsa en dar kavram)
+//! 4. sistem başına assets/models/<sistem>.glb            (düğüm adı = FMA id)
+//! 5. assets/parts.json, assets/terms.json (+ <raw_dir>/../terms/*.tsv), boyut raporu
+//!
+//! Dosya biçimleri: docs/veri-kaynaklari.md 1.1 ve 1.2 (6 Ara 2026'da doğrulandı).
+//! inclusion_relation tek ebeveynli bir ağaç; sistem ataması için değil, yalnız `parent` için kullanılır.
+
+mod bp3d;
+mod glb;
+mod obj;
+mod simplify;
+mod systems;
+
+use anatomy_core::{Lang, System};
+use anyhow::{bail, Context, Result};
+use bp3d::{read_tsv, Bp3d};
+use obj::ObjPart;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const ZIP: &str = "isa_BP3D_4.0_obj_99.zip";
+
+/// Sistem (= bir .glb) başına üçgen bütçesi. Eski telefonda tek sistem akıcı dönebilsin diye.
+/// Görüntüleyicide (Faz 2) göz kararı ve kare hızıyla ayarlanacak.
+const TRI_BUDGET: usize = 500_000;
+/// Bu kadar ya da daha az üçgenli parça sadeleştirilmez (küçük sinirler, kemikçikler yok olmasın).
+const MIN_TRIS: usize = 64;
+
+/// Bir sistemin parçalarını weld eder; toplam bütçeyi aşıyorsa hepsini **aynı hata eşiğiyle**
+/// sadeleştirir (ince damarlar az, düz büyük yüzeyler çok kırpılır). Normalleri yeniden hesaplar.
+/// Dönen: (eşik, metre; sadeleştirme yoksa 0) ve sadeleştirilen her OBJ'nin hacim değişimi.
+fn reduce_system(parts: &mut [&mut ObjPart], budget: usize) -> (f64, Vec<(f64, String)>) {
+    for p in parts.iter_mut() {
+        (p.positions, p.indices) = simplify::weld(&p.positions, &p.indices);
+    }
+    let total: usize = parts.iter().map(|p| p.triangles()).sum();
+    let mut changes = Vec::new();
+    let mut threshold = 0.0;
+    if total > budget {
+        let curves: Vec<simplify::ErrorCurve> = parts
+            .iter()
+            .map(|p| simplify::error_curve(&p.positions, &p.indices, MIN_TRIS.min(p.triangles())))
+            .collect();
+        let sum_at = |t: f64| -> usize {
+            parts
+                .iter()
+                .zip(&curves)
+                .map(|(p, c)| simplify::tris_at(c, p.triangles(), t))
+                .sum()
+        };
+        // En küçük eşik, toplam <= bütçe olacak şekilde (ikili arama).
+        let (mut lo, mut hi) = (
+            0.0f64,
+            curves
+                .iter()
+                .filter_map(|c| c.last())
+                .map(|x| x.0)
+                .fold(0.0, f64::max),
+        );
+        for _ in 0..64 {
+            let mid = (lo + hi) / 2.0;
+            if sum_at(mid) > budget {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        threshold = hi;
+        for (p, c) in parts.iter_mut().zip(&curves) {
+            let target = simplify::tris_at(c, p.triangles(), threshold);
+            if target == p.triangles() {
+                continue;
+            }
+            let v0 = simplify::volume(&p.positions, &p.indices);
+            (p.positions, p.indices) = simplify::simplify(&p.positions, &p.indices, target);
+            let v1 = simplify::volume(&p.positions, &p.indices);
+            changes.push((
+                if v0.abs() > 0.0 {
+                    (v1 - v0) / v0.abs()
+                } else {
+                    0.0
+                },
+                p.file_id.clone(),
+            ));
+        }
+    }
+    for p in parts.iter_mut() {
+        p.normals = simplify::normals(&p.positions, &p.indices);
+    }
+    (threshold, changes)
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [raw, out] = args.as_slice() else {
+        eprintln!("kullanım: anatomy-prep <raw_dir> <assets_dir>");
+        std::process::exit(2);
+    };
+    let raw_root = PathBuf::from(raw);
+    let raw = raw_root.join("bodyparts3d");
+    let out = PathBuf::from(out);
+    if !raw.join(ZIP).exists() {
+        bail!(
+            "bulunamadı: {} (önce scripts/fetch-data.sh)",
+            raw.join(ZIP).display()
+        );
+    }
+
+    // 1-2: metin dosyaları ve sistem kökleri
+    let data = Bp3d::load(&raw)?;
+    let wrong = systems::check_roots(&data, systems::SYSTEM_ROOTS);
+    if !wrong.is_empty() {
+        bail!(
+            "SYSTEM_ROOTS verideki adlarla uyuşmuyor:\n  {}",
+            wrong.join("\n  ")
+        );
+    }
+
+    // 3: OBJ'ler
+    let mut parts = read_zip(&raw.join(ZIP))?;
+    let expected: BTreeSet<&str> = data.isa.all_files().into_iter().collect();
+    let got: BTreeSet<&str> = parts.iter().map(|p| p.file_id.as_str()).collect();
+    if expected != got {
+        bail!(
+            "zip ile isa_element_parts eşleşmiyor: zipte fazla {:?}, zipte eksik {:?}",
+            got.difference(&expected).take(5).collect::<Vec<_>>(),
+            expected.difference(&got).take(5).collect::<Vec<_>>()
+        );
+    }
+    let systems = systems::assign(&data, systems::SYSTEM_ROOTS, got.iter().copied());
+
+    // 3b: weld + sadeleştirme (bütçe sistem başına, sistem içinde tek hata eşiği).
+    let mut before: BTreeMap<System, usize> = BTreeMap::new();
+    for p in &parts {
+        *before.entry(systems[&p.file_id]).or_default() += p.triangles();
+    }
+    let mut by_system: BTreeMap<System, Vec<&mut ObjPart>> = BTreeMap::new();
+    for p in &mut parts {
+        by_system.entry(systems[&p.file_id]).or_default().push(p);
+    }
+    let mut vol_change: Vec<(f64, String)> = Vec::new();
+    let mut thresholds: BTreeMap<System, f64> = BTreeMap::new();
+    for (sys, ps) in &mut by_system {
+        let (t, ch) = reduce_system(ps, TRI_BUDGET);
+        thresholds.insert(*sys, t);
+        vol_change.extend(ch);
+    }
+    drop(by_system);
+    println!(
+        "hata eşiği (ortalama sapma, mm): {}",
+        thresholds
+            .iter()
+            .filter(|(_, t)| **t > 0.0)
+            .map(|(s, t)| format!("{} {:.3}", s.file_stem(), t * 1000.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    vol_change.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    let pct = |q: f64| {
+        let mut v: Vec<f64> = vol_change.iter().map(|x| x.0.abs()).collect();
+        v.sort_by(f64::total_cmp);
+        v.get(((v.len() as f64 - 1.0) * q) as usize)
+            .copied()
+            .unwrap_or(0.0)
+            * 100.0
+    };
+    println!(
+        "sadeleştirilen {} OBJ, hacim değişimi |%|: ortanca {:.2}, %95 {:.2}, en kötü 8: {}",
+        vol_change.len(),
+        pct(0.5),
+        pct(0.95),
+        vol_change
+            .iter()
+            .take(8)
+            .map(|(d, f)| format!("{f} {:+.1}", d * 100.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+
+    let mut fallback = Vec::new();
+    let concept_of = |p: &ObjPart| -> Result<String> {
+        match &p.concept {
+            Some(c) => Ok(c.clone()),
+            None => data
+                .isa
+                .narrowest_concept(&p.file_id)
+                .map(str::to_owned)
+                .with_context(|| format!("{}: kavram bulunamadı", p.file_id)),
+        }
+    };
+
+    // sistem -> FMA id -> OBJ'ler
+    let mut groups: BTreeMap<System, BTreeMap<String, Vec<&ObjPart>>> = BTreeMap::new();
+    for p in &parts {
+        let c = concept_of(p)?;
+        if p.concept.is_none() {
+            fallback.push(format!("{} -> {c}", p.file_id));
+        }
+        groups
+            .entry(systems[&p.file_id])
+            .or_default()
+            .entry(c)
+            .or_default()
+            .push(p);
+    }
+
+    // 4: .glb
+    let models = out.join("models");
+    fs::create_dir_all(&models).with_context(|| format!("oluşturulamadı: {}", models.display()))?;
+    let mut table = Vec::new();
+    for (sys, concepts) in &groups {
+        let nodes: Vec<glb::Node> = concepts
+            .iter()
+            .map(|(fma, ps)| glb::Node {
+                fma,
+                parts: ps.clone(),
+            })
+            .collect();
+        let (bytes, stats) = glb::build(&nodes, color(*sys))?;
+        let path = models.join(format!("{}.glb", sys.file_stem()));
+        fs::write(&path, bytes).with_context(|| format!("yazılamadı: {}", path.display()))?;
+        table.push((*sys, stats));
+    }
+
+    // 5: parts.json, terms.json
+    let parts_json = parts_json(&data, &groups);
+    let split: Vec<&str> = {
+        let mut seen: BTreeMap<&str, BTreeSet<System>> = BTreeMap::new();
+        for p in &parts_json {
+            seen.entry(&p.fma).or_default().insert(p.system);
+        }
+        seen.into_iter()
+            .filter(|(_, s)| s.len() > 1)
+            .map(|(f, _)| f)
+            .collect()
+    };
+    write_json(&out.join("parts.json"), &parts_json)?;
+    let terms = terms_json(&parts_json, &raw_root.join("../terms"))?;
+    write_json(&out.join("terms.json"), &terms.table)?;
+
+    report(&table, &before, &fallback, &split, &terms.missing);
+    Ok(())
+}
+
+/// Zip'teki `FJ<n>[M].obj` dosyalarını okur; başka bir dosya görürse durur.
+fn read_zip(path: &Path) -> Result<Vec<ObjPart>> {
+    let file = fs::File::open(path).with_context(|| format!("açılamadı: {}", path.display()))?;
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file))?;
+    let mut parts = Vec::with_capacity(zip.len());
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name()?.into_owned();
+        let stem = name.rsplit('/').next().unwrap_or(&name);
+        let Some(id) = stem.strip_suffix(".obj").filter(|id| is_file_id(id)) else {
+            bail!("beklenmeyen dosya zip içinde: {name}");
+        };
+        let id = id.to_owned();
+        let mut text = String::new();
+        entry
+            .read_to_string(&mut text)
+            .with_context(|| format!("okunamadı: {name}"))?;
+        parts.push(obj::parse(&id, &text)?);
+    }
+    Ok(parts)
+}
+
+/// `FJ1423` ya da `FJ1423M`.
+fn is_file_id(s: &str) -> bool {
+    let digits = s
+        .strip_prefix("FJ")
+        .map(|r| r.strip_suffix('M').unwrap_or(r));
+    digits.is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Sistem renkleri (doğrusal RGB). Görüntüleyici isterse değiştirir.
+fn color(s: System) -> [f32; 3] {
+    match s {
+        System::Skeletal => [0.89, 0.85, 0.74],
+        System::Muscular => [0.70, 0.20, 0.18],
+        System::Nervous => [0.95, 0.85, 0.35],
+        System::Cardiovascular => [0.75, 0.10, 0.12],
+        System::Respiratory => [0.85, 0.55, 0.60],
+        System::Digestive => [0.80, 0.55, 0.35],
+        System::Urinary => [0.75, 0.65, 0.30],
+        System::Reproductive => [0.80, 0.50, 0.65],
+        System::Sensory => [0.90, 0.90, 0.95],
+        System::Endocrine => [0.55, 0.70, 0.40],
+        System::Integumentary => [0.90, 0.72, 0.60],
+        System::Other => [0.60, 0.60, 0.60],
+    }
+}
+
+#[derive(Serialize)]
+struct PartJson {
+    fma: String,
+    /// İngilizce ad (isa, yoksa partof parts list).
+    name: Option<String>,
+    #[serde(serialize_with = "ser_system")]
+    system: System,
+    /// partof ağacındaki ebeveyn, yoksa isa'daki.
+    parent: Option<String>,
+    /// OBJ dosya kimlikleri (= glb'de bu düğümün primitive'leri, aynı sırada).
+    files: Vec<String>,
+    /// glTF koordinatlarında (metre, Y yukarı).
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+fn ser_system<S: serde::Serializer>(s: &System, ser: S) -> Result<S::Ok, S::Error> {
+    ser.serialize_str(s.file_stem())
+}
+
+fn parts_json(
+    data: &Bp3d,
+    groups: &BTreeMap<System, BTreeMap<String, Vec<&ObjPart>>>,
+) -> Vec<PartJson> {
+    let mut out = Vec::new();
+    for (sys, concepts) in groups {
+        for (fma, ps) in concepts {
+            let points: Vec<[f32; 3]> =
+                ps.iter().flat_map(|p| <[_; 2]>::from(p.bounds())).collect();
+            let (min, max) = obj::bounds(&points);
+            out.push(PartJson {
+                fma: fma.clone(),
+                name: data
+                    .isa
+                    .names
+                    .get(fma)
+                    .or_else(|| data.partof.names.get(fma))
+                    .cloned(),
+                system: *sys,
+                parent: data
+                    .partof
+                    .parent
+                    .get(fma)
+                    .or_else(|| data.isa.parent.get(fma))
+                    .cloned(),
+                files: ps.iter().map(|p| p.file_id.clone()).collect(),
+                min,
+                max,
+            });
+        }
+    }
+    out
+}
+
+#[derive(Serialize, Default)]
+struct TermJson {
+    name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    synonyms: Vec<String>,
+}
+
+struct Terms {
+    /// FMA id -> dil kodu -> terim.
+    table: BTreeMap<String, BTreeMap<&'static str, TermJson>>,
+    /// Dil -> çevirisi olmayan parça sayısı.
+    missing: Vec<(Lang, usize)>,
+}
+
+/// İngilizce BodyParts3D'den; ja/tr `data/terms/<dil>.tsv`'den (biçim: data/terms/README.md).
+fn terms_json(parts: &[PartJson], terms_dir: &Path) -> Result<Terms> {
+    let mut table: BTreeMap<String, BTreeMap<&'static str, TermJson>> = BTreeMap::new();
+    let ids: BTreeSet<&str> = parts.iter().map(|p| p.fma.as_str()).collect();
+    for p in parts {
+        if let Some(name) = &p.name {
+            table.entry(p.fma.clone()).or_default().insert(
+                Lang::En.code(),
+                TermJson {
+                    name: name.clone(),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    let mut missing = Vec::new();
+    for lang in [Lang::Ja, Lang::Tr] {
+        let path = terms_dir.join(format!("{}.tsv", lang.code()));
+        let mut seen = BTreeSet::new();
+        for row in read_tsv(&path, &["fma_id", "name", "synonyms", "source"])? {
+            let [id, name, syn, source] = &row[..] else {
+                unreachable!()
+            };
+            if !seen.insert(id.clone()) {
+                bail!("{}: {id} iki kez geçiyor", path.display());
+            }
+            if source.trim().is_empty() {
+                bail!(
+                    "{}: {id} için source boş (lisans takibi için zorunlu)",
+                    path.display()
+                );
+            }
+            if !ids.contains(id.as_str()) {
+                eprintln!("uyarı: {}: {id} hiçbir parçada yok", path.display());
+            }
+            let synonyms = syn
+                .split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            table.entry(id.clone()).or_default().insert(
+                lang.code(),
+                TermJson {
+                    name: name.clone(),
+                    synonyms,
+                },
+            );
+        }
+        missing.push((lang, ids.iter().filter(|id| !seen.contains(**id)).count()));
+    }
+    Ok(Terms { table, missing })
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let text = serde_json::to_string(value)?;
+    fs::write(path, text).with_context(|| format!("yazılamadı: {}", path.display()))
+}
+
+fn report(
+    table: &[(System, glb::Stats)],
+    before: &BTreeMap<System, usize>,
+    fallback: &[String],
+    split: &[&str],
+    missing: &[(Lang, usize)],
+) {
+    const LIMIT: usize = 25 * 1024 * 1024; // Cloudflare Pages dosya sınırı (docs/mimari.md)
+    let mb = |b: usize| b as f64 / (1024.0 * 1024.0);
+    println!(
+        "{:<15} {:>6} {:>10} {:>10} {:>10} {:>9}",
+        "sistem", "düğüm", "üçgen önce", "üçgen", "köşe", "MB"
+    );
+    let (mut t0, mut t, mut v, mut b) = (0, 0, 0, 0);
+    for (sys, s) in table {
+        let flag = if s.bytes > LIMIT { "  > 25 MB!" } else { "" };
+        let t_before = before[sys];
+        println!(
+            "{:<15} {:>6} {:>10} {:>10} {:>10} {:>9.1}{flag}",
+            sys.file_stem(),
+            s.nodes,
+            t_before,
+            s.triangles,
+            s.vertices,
+            mb(s.bytes)
+        );
+        (t0, t, v, b) = (t0 + t_before, t + s.triangles, v + s.vertices, b + s.bytes);
+    }
+    println!(
+        "{:<15} {:>6} {:>10} {:>10} {:>10} {:>9.1}",
+        "toplam",
+        "",
+        t0,
+        t,
+        v,
+        mb(b)
+    );
+    println!(
+        "\nbaşlığı boş OBJ ({}), en dar kavram kullanıldı: {}",
+        fallback.len(),
+        fallback.join(", ")
+    );
+    println!(
+        "birden çok sisteme bölünen kavram: {} {:?}",
+        split.len(),
+        split
+    );
+    for (lang, n) in missing {
+        println!("çevirisi eksik ({}): {n}", lang.code());
+    }
+}

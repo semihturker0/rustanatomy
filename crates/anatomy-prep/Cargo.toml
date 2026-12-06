@@ -1,0 +1,17 @@
+[package]
+name = "anatomy-prep"
+description = "BodyParts3D OBJ verisini sistem bazlı .glb ve parts.json dosyalarına dönüştürür"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anatomy-core = { path = "../anatomy-core" }
+anyhow = "1.0.105"
+# "names": düğüm adı (= FMA id) ancak bu özellikle yazılır.
+gltf-json = { version = "1.4.1", features = ["names"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tobj = "4.0.5"
+# BodyParts3D zip'leri yalnız Deflate kullanıyor; saf Rust açıcı yeter (zstd/aes/bzip2 C kodu derlenmez).
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
