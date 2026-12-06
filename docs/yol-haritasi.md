@@ -69,7 +69,8 @@ Açık lisanslı tam kadın iskelet + kas seti yok (araştırma: docs/veri-kayna
 
 - **Doku kalitesi en üst seviyeye** (öncelikli). Plan:
   1. Köşe başına ortam gölgelemesi (AO) anatomy-prep'te önceden hesaplanır (saf Rust ışın izleme):
-     girintiler kararır, en büyük gerçekçilik kazancı, çalışma anında bedava.
+     girintiler kararır, en büyük gerçekçilik kazancı, çalışma anında bedava. **YAPILDI** (`ao.rs`: BVH, 32 ışın, 4 cm;
+     tüm veri ~25 sn, +6 MB; ekran görüntüsüyle doğrulandı)
   2. Doku türüne göre (kemik gözeneği, kas lifi, deri) üç yönlü (triplanar) ayrıntı dokusu: özel WGSL
      materyal. Doku görselleri CC0 kaynaklardan (doğrulanacak) ya da yordamsal.
   3. Kas yapışma yerleri, sütürler gibi işaretli bölgeler (veri kaynağı araştırılacak).

@@ -10,6 +10,7 @@
 //! Dosya biçimleri: docs/veri-kaynaklari.md 1.1 ve 1.2 (6 Ara 2026'da doğrulandı).
 //! inclusion_relation tek ebeveynli bir ağaç; sistem ataması için değil, yalnız `parent` için kullanılır.
 
+mod ao;
 mod bp3d;
 mod glb;
 mod hra;
@@ -96,7 +97,35 @@ fn reduce_system(parts: &mut [&mut ObjPart], budget: usize) -> (f64, Vec<(f64, S
     for p in parts.iter_mut() {
         p.normals = simplify::normals(&p.positions, &p.indices);
     }
+    bake_ao(parts);
     (threshold, changes)
+}
+
+/// AO: yarım küreye atılan ışın sayısı ve en uzun ışın (metre). 4 cm kemik çukurlarını ve kas
+/// aralarını yakalar; kol-gövde gibi büyük gölgeler yönlü ışığın işi.
+const AO_SAMPLES: usize = 32;
+const AO_DIST: f32 = 0.04;
+/// Tamamen kapalı bir köşe taban renginin bu kadarına iner (1 - güç).
+const AO_STRENGTH: f32 = 0.7;
+
+/// Sistemin kendi geometrisine göre köşe başına AO pişirir.
+fn bake_ao(parts: &mut [&mut ObjPart]) {
+    let start = std::time::Instant::now();
+    let vis = {
+        let refs: Vec<&ObjPart> = parts.iter().map(|p| &**p).collect();
+        ao::bake(&refs, AO_SAMPLES, AO_DIST)
+    };
+    let verts: usize = vis.iter().map(Vec::len).sum();
+    for (p, v) in parts.iter_mut().zip(vis) {
+        p.ao = v
+            .into_iter()
+            .map(|x| 1.0 - AO_STRENGTH * (1.0 - x))
+            .collect();
+    }
+    eprintln!(
+        "  ao: {verts} köşe, {:.1} sn",
+        start.elapsed().as_secs_f32()
+    );
 }
 
 fn main() -> Result<()> {

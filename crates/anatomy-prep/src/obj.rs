@@ -17,6 +17,8 @@ pub struct ObjPart {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
+    /// Köşe başına ortam gölgelemesi çarpanı (0 karanlık .. 1 açık); boşsa yazılmaz. `ao.rs`.
+    pub ao: Vec<f32>,
 }
 
 impl ObjPart {

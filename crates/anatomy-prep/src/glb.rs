@@ -190,6 +190,28 @@ fn primitive(
     let mut attributes = BTreeMap::new();
     attributes.insert(Valid(mesh::Semantic::Positions), positions);
     attributes.insert(Valid(mesh::Semantic::Normals), normals);
+    if part.ao.len() == n {
+        // AO köşe rengi olarak: RGBA u8 normalize (köşe başına 4 bayt). Bevy taban rengiyle çarpar.
+        let ao_bytes: Vec<u8> = part
+            .ao
+            .iter()
+            .flat_map(|&a| {
+                let g = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+                [g, g, g, 255]
+            })
+            .collect();
+        let ao_view = push_view(root, bin, buffer, &ao_bytes, buffer::Target::ArrayBuffer);
+        let colors = push_accessor(
+            root,
+            ao_view,
+            n,
+            accessor::ComponentType::U8,
+            accessor::Type::Vec4,
+            None,
+        );
+        root.accessors[colors.value()].normalized = true;
+        attributes.insert(Valid(mesh::Semantic::Colors(0)), colors);
+    }
     mesh::Primitive {
         attributes,
         extensions: None,
@@ -289,12 +311,14 @@ mod tests {
             positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
             normals: vec![[0., 0., 1.]; 3],
             indices: vec![0, 1, 2],
+            ao: vec![],
         }
     }
 
     #[test]
     fn writes_valid_glb_container() {
-        let (a, b) = (tri("FJ1"), tri("FJ2"));
+        let (mut a, b) = (tri("FJ1"), tri("FJ2"));
+        a.ao = vec![1.0, 0.5, 0.0];
         let (glb, stats) = build(
             &[Node {
                 fma: "FMA1",
@@ -328,6 +352,16 @@ mod tests {
         assert_eq!(root.nodes[0].name.as_deref(), Some("FMA1"));
         assert_eq!(root.meshes[0].primitives.len(), 2);
         assert_eq!(root.materials.len(), 2);
+        // AO'lu parça COLOR_0 (u8, normalize, VEC4) yazar; AO'suz yazmaz.
+        let color = |i: usize| {
+            root.meshes[0].primitives[i]
+                .attributes
+                .get(&Valid(mesh::Semantic::Colors(0)))
+                .copied()
+        };
+        let c = color(0).expect("COLOR_0 yok");
+        assert!(root.accessors[c.value()].normalized);
+        assert!(color(1).is_none());
         // Düğüm 1 numaralı materyali seçti: iki primitive de onu kullanır.
         assert!(root.meshes[0]
             .primitives
