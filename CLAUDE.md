@@ -42,7 +42,7 @@ ve "Yapılacaklar").
   göstermeden önce ekran görüntüsüyle kontrol et.
 - Sıradaki (kullanıcının seçtiği sıra): (1) HRA kadın seti YAPILDI (docs/veri-kaynaklari.md 3.3), (2) VHF bacak
   seti YAPILDI (3.4; zip elle indirilir, site Cloudflare korumalı), (3a) üst gövde iskeleti BoneHub'dan YAPILDI (3.5),
-  (3b) üst gövde kasları erkekten kadının kemiklerine uyarlanacak ("yaklaşık"; açık kadın kas verisi yok),
+  (3b) üst gövde kasları erkekten kadının kemiklerine YAPILDI (`adapt.rs`, "yaklaşık"; açık kadın kas verisi yok),
   sonra doku 2. ve 3. adımlar.
 - Bilinen sorunlar kod bitince "Revizyon"da ele alınacak (docs/yol-haritasi.md sonu; ör. kadın ayakları deriden taşıyor).
 - Commit/push'u kullanıcı yapar: Claude commit atmaz, mesajı ve komutları verir.

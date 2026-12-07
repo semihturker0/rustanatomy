@@ -548,14 +548,61 @@ pub fn fill_gap(male: &ObjPart, female: &ObjPart, distal: bool) -> (ObjPart, Str
         init,
     );
     let t = fit.transform;
-    let grid = Grid::new(fpts, 0.004);
+    let grid = Grid::new(fpts.clone(), 0.004);
     // Kadın kemiğinin eksik uç tarafındaki son noktası (eksen boyunca).
     let edge = if distal { f1 } else { f0 };
-    let pos: Vec<V3> = male
+    let mut pos: Vec<V3> = male
         .positions
         .iter()
         .map(|p| t.apply(p.map(f64::from)))
         .collect();
+    // Kesik uca oturt: ince uzun kemikte ICP gövdeye tutunup ekseni hafif yatırabiliyor, uzatılan uç
+    // santimlerce kayıyordu (sağ radius başı 2-5 cm önde, 7 Ara 2026). Kesik uçtaki 1 cm'lik dilimde
+    // kadın ve erkek kesitlerinin merkezlerini çakıştır.
+    let slab = |pts: &[V3]| -> Option<V3> {
+        let s: Vec<V3> = pts
+            .iter()
+            .copied()
+            .filter(|p| {
+                let a = dot(sub(*p, cf), af);
+                if distal {
+                    (edge - 0.025..=edge - 0.002).contains(&a)
+                } else {
+                    (edge + 0.002..=edge + 0.025).contains(&a)
+                }
+            })
+            .collect();
+        (s.len() >= 4).then(|| {
+            s.iter()
+                .fold([0.0; 3], |acc, p| add(acc, mul(*p, 1.0 / s.len() as f64)))
+        })
+    };
+    // Eğim: ICP ince gövdede ekseni yatırabiliyor; kesik uç hizalı olsa bile uzatılan baş yana kaçar
+    // (sağ radius başı 2-5 cm önde, kesitler çakışık: kaydırma 0). Erkek ekseni kesik uç merkezi
+    // etrafında kadın eksenine döndürülür.
+    let mut tilt = 0.0;
+    if let Some(cme) = slab(&pos) {
+        let mut ax = pca(&pos).1[0];
+        if dot(ax, af) < 0.0 {
+            ax = mul(ax, -1.0);
+        }
+        tilt = dot(ax, af).clamp(-1.0, 1.0).acos().to_degrees();
+        let r = rot_between(ax, af);
+        let fix = about(cme, r);
+        for p in &mut pos {
+            *p = fix.apply(*p);
+        }
+    }
+    let mut snap = 0.0;
+    if let (Some(cfe), Some(cme)) = (slab(&fpts), slab(&pos)) {
+        let d = sub(cfe, cme);
+        // Yalnız eksene dik kayma düzeltilir (eksen boyunca uzunluk farkı erkek/kadın farkıdır).
+        let d = sub(d, mul(af, dot(d, af)));
+        snap = dot(d, d).sqrt();
+        for p in &mut pos {
+            *p = add(*p, d);
+        }
+    }
     let keep_v: Vec<bool> = pos
         .iter()
         .map(|p| {
@@ -583,10 +630,12 @@ pub fn fill_gap(male: &ObjPart, female: &ObjPart, distal: bool) -> (ObjPart, Str
         }
     }
     let report = format!(
-        "kadın {:.0} mm / erkek {:.0} mm boy, rms {:.2} mm, {} üçgen",
+        "kadın {:.0} mm / erkek {:.0} mm boy, rms {:.2} mm, eğim düzeltme {:.1}°, uca oturtma {:.1} mm, {} üçgen",
         (f1 - f0) * 1000.0,
         (m1 - m0) * 1000.0,
         fit.rms * 1000.0,
+        tilt,
+        snap * 1000.0,
         out.triangles()
     );
     (out, report)

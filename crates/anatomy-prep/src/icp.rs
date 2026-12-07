@@ -231,6 +231,42 @@ impl Grid {
         p.map(|x| (x / cell).floor() as i64)
     }
 
+    /// En yakın `k` nokta (sıra, uzaklık²), yakından uzağa; `max_dist` içindekiler.
+    pub fn k_nearest(&self, p: V3, k: usize, max_dist: f64) -> Vec<(usize, f64)> {
+        let c = Self::key(p, self.cell);
+        let rings = (max_dist / self.cell).ceil() as i64 + 1;
+        let mut found: Vec<(usize, f64)> = Vec::new();
+        for r in 0..=rings {
+            for dx in -r..=r {
+                for dy in -r..=r {
+                    for dz in -r..=r {
+                        if dx.abs().max(dy.abs()).max(dz.abs()) != r {
+                            continue;
+                        }
+                        let Some(ids) = self.cells.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else {
+                            continue;
+                        };
+                        for &i in ids {
+                            found.push((i as usize, dist2(p, self.points[i as usize])));
+                        }
+                    }
+                }
+            }
+            if found.len() >= k {
+                found.sort_by(|a, b| a.1.total_cmp(&b.1));
+                found.truncate(k);
+                let reach = r as f64 * self.cell;
+                if found[k - 1].1 <= reach * reach {
+                    break;
+                }
+            }
+        }
+        found.sort_by(|a, b| a.1.total_cmp(&b.1));
+        found.retain(|x| x.1 <= max_dist * max_dist);
+        found.truncate(k);
+        found
+    }
+
     /// `new`'e verilen dizideki `i`. nokta.
     pub fn point(&self, i: usize) -> V3 {
         self.points[i]
@@ -475,6 +511,21 @@ mod tests {
             assert!((d - brute).abs() < 1e-15);
         }
         assert!(grid.nearest([5.0, 5.0, 5.0], 0.1).is_none());
+        // k en yakın da kaba kuvvetle aynı
+        for _ in 0..30 {
+            let p = [
+                lcg(&mut seed) * 0.3,
+                lcg(&mut seed) * 0.2,
+                lcg(&mut seed) * 0.1,
+            ];
+            let mut all: Vec<f64> = pts.iter().map(|q| dist2(p, *q)).collect();
+            all.sort_by(f64::total_cmp);
+            let got: Vec<f64> = grid.k_nearest(p, 7, 1.0).into_iter().map(|x| x.1).collect();
+            assert_eq!(got.len(), 7);
+            for (g, b) in got.iter().zip(&all) {
+                assert!((g - b).abs() < 1e-15);
+            }
+        }
     }
 
     /// Farklı örneklenmiş iki bulut (aynı yüzey) + kaynakta hedefte olmayan fazladan parça.

@@ -10,6 +10,7 @@
 //! Dosya biçimleri: docs/veri-kaynaklari.md 1.1 ve 1.2 (6 Ara 2026'da doğrulandı).
 //! inclusion_relation tek ebeveynli bir ağaç; sistem ataması için değil, yalnız `parent` için kullanılır.
 
+mod adapt;
 mod ao;
 mod arm;
 mod bonehub;
@@ -348,6 +349,16 @@ fn main() -> Result<()> {
                 vhf_zip.display()
             );
         }
+        if with_bonehub {
+            let name_of = |fma: &str| {
+                data.isa
+                    .names
+                    .get(fma)
+                    .or_else(|| data.partof.names.get(fma))
+                    .cloned()
+            };
+            add_male_adapted(&groups, &name_of, &mut nodes, &mut systems_of)?;
+        }
         let info: BTreeMap<&str, &hra::HraNode> =
             nodes.iter().map(|n| (n.key.as_str(), n)).collect();
 
@@ -587,6 +598,108 @@ fn add_bonehub<'m>(
         });
     }
     println!("bonehub: bitti ({:.1} sn)", start.elapsed().as_secs_f32());
+    Ok(())
+}
+
+/// Adım 3b: erkek üst gövde kasları + kostal kıkırdaklar + hyoid, kadın iskeletine uyarlanır (`adapt.rs`).
+/// Anahtar `MALE:<FMA>`, parts.json'da `approx: true`, panelde "yaklaşık".
+fn add_male_adapted(
+    groups: &BTreeMap<System, BTreeMap<String, Vec<&ObjPart>>>,
+    name_of: &dyn Fn(&str) -> Option<String>,
+    nodes: &mut Vec<hra::HraNode>,
+    systems: &mut BTreeMap<String, System>,
+) -> Result<()> {
+    let start = std::time::Instant::now();
+    // Erkek kemik adı -> FMA (iskelet ve "diğer": sternum gövdesi orada).
+    let mut by_name: BTreeMap<String, String> = BTreeMap::new();
+    for sys in [System::Skeletal, System::Other] {
+        for fma in groups.get(&sys).into_iter().flat_map(|g| g.keys()) {
+            if let Some(n) = name_of(fma) {
+                by_name.entry(n).or_insert_with(|| fma.clone());
+            }
+        }
+    }
+    let male_fma = |n: &str| by_name.get(n).cloned();
+    let male = |fma: &str| -> Vec<&ObjPart> {
+        groups
+            .values()
+            .filter_map(|g| g.get(fma))
+            .flat_map(|v| v.iter().copied())
+            .collect()
+    };
+    let anchors = adapt::anchors(&male_fma)?;
+    let skin = {
+        let female: BTreeMap<&str, &ObjPart> = nodes
+            .iter()
+            .filter_map(|n| n.part.as_ref().map(|p| (n.key.as_str(), p)))
+            .collect();
+        let fitted = adapt::fit_anchors(&anchors, &male, &|k| female.get(k).copied())?;
+        adapt::Skin::new(&anchors, &male, fitted.iter().map(|x| x.0).collect())
+    };
+
+    // Taşınacaklar: üst gövde kasları (bacak/kalça VHF'de gerçek) + kostal kıkırdak + hyoid.
+    let mut items: Vec<(String, String, System)> = Vec::new();
+    let mut skipped = 0;
+    for (sys, g) in groups {
+        for fma in g.keys() {
+            let Some(name) = name_of(fma) else { continue };
+            let take = match sys {
+                System::Muscular => {
+                    if adapt::is_lower_limb(&name) {
+                        skipped += 1;
+                        false
+                    } else {
+                        true
+                    }
+                }
+                System::Skeletal => name.contains("costal cartilage") || name == "hyoid bone",
+                _ => false,
+            };
+            if take {
+                items.push((fma.clone(), name, *sys));
+            }
+        }
+    }
+    let group = "MALE:adapted".to_owned();
+    let mut new_nodes = vec![hra::HraNode {
+        key: group.clone(),
+        name: "structures adapted from male model (approximate)".into(),
+        ontology: None,
+        parent: None,
+        part: None,
+    }];
+    let (mut muscles, mut other) = (0, 0);
+    for (fma, name, sys) in items {
+        let ps = male(&fma);
+        let mut merged = ObjPart::default();
+        for p in ps {
+            let base = merged.positions.len() as u32;
+            merged.positions.extend(&p.positions);
+            merged.indices.extend(p.indices.iter().map(|i| i + base));
+        }
+        let mut part = adapt::transfer(&skin, &merged);
+        let key = format!("MALE:{fma}");
+        part.file_id = key.trim_start_matches("MALE:").to_owned();
+        part.concept = Some(key.clone());
+        if sys == System::Muscular {
+            muscles += 1;
+        } else {
+            other += 1;
+        }
+        systems.insert(key.clone(), sys);
+        new_nodes.push(hra::HraNode {
+            key,
+            name,
+            ontology: Some(fma),
+            parent: Some(group.clone()),
+            part: Some(part),
+        });
+    }
+    nodes.extend(new_nodes);
+    println!(
+        "uyarlama: {muscles} kas, {other} kıkırdak/hyoid erkekten kadına taşındı; {skipped} bacak/kalça kası atlandı (VHF'de gerçek) ({:.1} sn)",
+        start.elapsed().as_secs_f32()
+    );
     Ok(())
 }
 
@@ -1032,6 +1145,25 @@ fn terms_json(parts: &[PartJson], extra: &[(String, String)], terms_dir: &Path) 
             );
         }
         missing.push((lang, ids.iter().filter(|id| !seen.contains(**id)).count()));
+    }
+    // Erkekten uyarlanan `MALE:<FMA>` yapıları erkekteki çevirileri alır.
+    let copies: Vec<(String, String)> = table
+        .keys()
+        .filter_map(|k| k.strip_prefix("MALE:").map(|b| (k.clone(), b.to_owned())))
+        .collect();
+    for (key, base) in copies {
+        for lang in [Lang::Ja, Lang::Tr] {
+            let term = table
+                .get(&base)
+                .and_then(|m| m.get(lang.code()))
+                .map(|t| TermJson {
+                    name: t.name.clone(),
+                    synonyms: t.synonyms.clone(),
+                });
+            if let Some(t) = term {
+                table.get_mut(&key).unwrap().entry(lang.code()).or_insert(t);
+            }
+        }
     }
     Ok(Terms { table, missing })
 }

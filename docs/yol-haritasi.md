@@ -59,7 +59,10 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
     omur başına HRA disklerine, kaburgalar omurla, sternum kendi HRA karşılığına, kafatası C2 ile, ayaklar BoneHub
     (Andreassen ayakları çıktı). Kollar deri eksenlerine (`arm.rs`, ileri kinematik). Dirsek boşluğu erkekten
     (`MALE:` anahtarı, `approx`, panelde "yaklaşık"). Ekran görüntüsüyle doğrulandı.
-  - [ ] adım 3b: üst gövde kasları erkekten (BodyParts3D) kadının gerçek kemiklerine uyarlama ("yaklaşık")
+  - [x] adım 3b: üst gövde kasları erkekten (BodyParts3D) kadının gerçek kemiklerine (`adapt.rs`): 103 çapa kemik
+    (ölçekli ICP, hepsi rms < 4 mm), kas köşeleri en yakın 3 çapanın ağırlıklı karışımıyla (skinning). 290 kas +
+    15 kostal kıkırdak/hyoid, `MALE:<FMA>`, `approx`; ja/tr terimleri erkekten kopyalanır. Bacak/kalça kasları
+    (122) erkekten alınmaz (VHF gerçek). BodyParts3D'da karın duvarı kasları yok: kadında da yok.
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"
@@ -118,3 +121,8 @@ Açık lisanslı tam kadın iskelet + kas seti yok (araştırma: docs/veri-kayna
 - **Üst kol** %11-14 deri dışı (obez kolda omuz/koltuk altı).
 - **Kafatası** artık HRA üst dişleri + beyin kabuğuna (rms 2,0 mm), mandibula alt dişlere (1,6 mm); beynin bir kısmı
   kafatası iç yüzeyine ~1 cm uzak (beyin sapı olabilir, doğrulanmadı).
+- **Kadın atıf satırı:** panelde yalnız HRA yazıyor; Andreassen ve BoneHub da eklenmeli (docs/lisans-atif.md).
+- **Kadın kamera kadrajı:** beden ekranda küçük kalıyor.
+- **Uyarlanan kaslar** (3b) erkek anatomisi: kadının kemiklerine oturur ama kas hacmi/şekli erkek; tıp hocalarına
+  sorulacak listeye. Karın duvarı kasları (rectus abdominis, eğik kaslar) hiç yok.
+- **Veri hattı süresi** ~33 dk (sunucu yüklüyken); uyarlama ~5 dk. Hızlandırma: kadın sistemleri AO/sadeleştirme.
