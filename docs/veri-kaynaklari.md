@@ -153,3 +153,17 @@ Açık lisanslı (yeniden dağıtılabilir) tam kadın iskelet + kas seti buluna
 - HRA ile aynı kadın: kemik kemiğe ICP'de ölçek ~1,00 (femur 1,002, tibia 1,017/1,001), RMS 2,2-3 mm.
   Ama HRA bacakları duruşça farklı: segmentler pelvise göre 8-13° dönmüş (yalnız pelvise hizalanınca femur
   ortanca 9-11 mm, %90 30-35 mm uzakta kalıyordu).
+
+### 3.5 BoneHub VHF tam iskelet: dosyalara bakılarak doğrulananlar (7 Ara 2026)
+
+`data/raw/bonehub-female/<BÖLGE>/<KEMİK>.stl` (143 dosya, 290 MB; `scripts/fetch-data.sh`, sürüm sabit). Okuyucu `bonehub.rs`.
+- Binary STL (Rhino), mm, **LPS** (+X sol, +Y arka, +Z yukarı); Andreassen setiyle aynı BT (z aralıkları aynı).
+- 6 lomber omur (L6) gerçek: README ve HRA diskleri (24 disk, C2-C3'ten L6-S1'e) doğruluyor.
+- Kaynakta eksik: dirsek (distal humerus, proksimal radius/ulna; BT görüş alanı dışında), hyoid, kostal kıkırdak;
+  kafatası 2 parça (kafatası+maksilla, mandibula); parmak falanksları parmak başına tek parça; sakrum koksiksi içerir.
+- HRA gövdesi BT'ye göre yukarı doğru artan duruş farkıyla modellenmiş: pelvise hizalıyken HRA diskleri omurlardan
+  bel 1-3, sırt 2-7, boyun 10-15 mm, sternum 13-17 mm uzakta. Bu yüzden omur başına hizalama (çevredeki 4 disk):
+  disk rms 0,4-0,9 mm; sternum 1,5 mm.
+- Ücretsiz kadın kas verisi araştırması (7 Ara 2026, geniş tarama): açık lisanslı kadın üst gövde kas seti yok
+  (adaylar NC lisanslı, ticari ya da yalnız birkaç kas). Ayrıntı ve bağlantılar oturum özetinde; en yakın yollar
+  MuscleMap (lisansı doğrulanmadı) ve VHF kesitlerini kendimiz segmente etmek.

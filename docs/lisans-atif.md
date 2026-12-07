@@ -55,3 +55,14 @@ MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri li
     "An Automated Process for 2D and 3D Finite Element Overclosure and Gap Adjustment using Radial Basis
     Function Networks." arXiv, 2022. https://doi.org/10.48550/arXiv.2209.06948
 - Değişiklik notu: eksenleri ve birimi çevrildi, HRA pelvisine hizalandı (ICP), birleştirildi, sadeleştirildi.
+
+## BoneHub Visible Human tam iskelet (eklendi 7 Ara 2026)
+
+> Visible-Human-3d-Models, Seyed Hamidreza Alavi and Malte Asseln (University of Twente), 2026,
+> doi:10.57967/hf/10464, CC BY 4.0. Modified.
+
+- Lisans: CC BY 4.0 (veri kartı ve API etiketi `license:cc-by-4.0`, 7 Ara 2026'da okundu).
+- Kaynak: https://huggingface.co/datasets/BoneHub/visible-human-3d-models (yalnız `CT/Mesh/02_Female` STL'leri).
+- Veri kartının istediği alıntılar: bu veri seti (yukarıdaki) **ve** Andreassen vd. 2023 (Sci Data 10, 34;
+  https://doi.org/10.1038/s41597-022-01905-2), çünkü onların hizalanmış BT'sinden türetilmiş.
+- Değişiklik notu: eksenleri ve birimi çevrildi, kadın bedenine hizalandı, birleştirildi, sadeleştirildi.

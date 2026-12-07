@@ -31,7 +31,8 @@ Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritas
 ve "Yapılacaklar").
 - Veri hattı: iki beden (`anatomy-core::Body`): BodyParts3D erkek (12 sistem, `models/<sistem>.glb`) + HRA güncel
   kadın seti (44 GLB -> 11 sistem, `models/female/<sistem>.glb`; eşleme `HRA_FEMALE`) + VHF bacak seti
-  (Andreassen, 128 STL; segment başına ICP ile HRA'ya; kadında 76 kas; `vhf.rs`).
+  (Andreassen, 128 STL; segment başına ICP ile HRA'ya; kadında 76 kas; `vhf.rs`) + BoneHub tam iskelet
+  (143 kemik, LPS; omur başına disklere, kollar deriye; `bonehub.rs`, `arm.rs`). Erkekten uyarlanan: `MALE:`.
   Saf Rust sadeleştirme (`simplify.rs`, QEM; harici C/C++ yok, kullanıcı kararı) ve AO (`ao.rs`).
   Renkler sRGB tanımlanır, glTF'ye doğrusal yazılır.
 - Görüntüleyici: bevy 0.20.1 + bevy_egui 0.43.1 (sabit), seçim/ad/arama/katmanlar/Gizle/X-ray/Deri saydam,
@@ -40,8 +41,9 @@ ve "Yapılacaklar").
 - Görsel denetim: `--snapshot` + `scripts/snapshot.sh` (yazılımsal Vulkan). Görsel değişikliği kullanıcıya
   göstermeden önce ekran görüntüsüyle kontrol et.
 - Sıradaki (kullanıcının seçtiği sıra): (1) HRA kadın seti YAPILDI (docs/veri-kaynaklari.md 3.3), (2) VHF bacak
-  seti YAPILDI (3.4; zip elle indirilir, site Cloudflare korumalı), (3) üst gövde iskelet/kas erkekten uyarlanacak
-  ("yaklaşık" işaretli; tıp hocalarına danışılacak), sonra doku 2. ve 3. adımlar.
+  seti YAPILDI (3.4; zip elle indirilir, site Cloudflare korumalı), (3a) üst gövde iskeleti BoneHub'dan YAPILDI (3.5),
+  (3b) üst gövde kasları erkekten kadının kemiklerine uyarlanacak ("yaklaşık"; açık kadın kas verisi yok),
+  sonra doku 2. ve 3. adımlar.
 - Bilinen sorunlar kod bitince "Revizyon"da ele alınacak (docs/yol-haritasi.md sonu; ör. kadın ayakları deriden taşıyor).
 - Commit/push'u kullanıcı yapar: Claude commit atmaz, mesajı ve komutları verir.
 - `anatomy-core::Part` henüz parts.json ile eşlenmedi.

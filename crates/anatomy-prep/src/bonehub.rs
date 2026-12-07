@@ -1,0 +1,408 @@
+//! BoneHub Visible Human Female tam iskeleti (docs/veri-kaynaklari.md 3.5).
+//!
+//! `data/raw/bonehub-female/<BÖLGE>/<KEMİK>.stl`, 143 dosya (7 Ara 2026). Dosyalara bakılarak doğrulanan:
+//! - binary STL (Rhino), mm; eksenler **LPS** (3D Slicer): +X kişinin solu, +Y arka, +Z yukarı.
+//!   (sağ femur x 76-207, sol 268-402; ayak parmakları kalkaneusun önünde, daha küçük y'de.)
+//! - Andreassen VHF bacak setiyle aynı BT'den: z aralıkları birebir aynı, x/y yönü ters + sabit öteleme.
+//! - Taraf dosya adının sonunda: `_LEFT` / `_RIGHT`; omurga, sternum, kafatası tek.
+
+use crate::obj::ObjPart;
+use crate::{simplify, stl};
+use anyhow::{bail, Context, Result};
+use std::path::Path;
+
+pub struct Bone {
+    /// Klasör adı, ör. `THORAX`.
+    pub region: String,
+    /// Dosya adı (uzantısız), ör. `RIB_7_RIGHT`.
+    pub name: String,
+    /// glTF eksenlerinde (LPS'ten çevrilmiş), weld edilmiş; henüz hizalanmamış.
+    pub part: ObjPart,
+}
+
+/// Tüm bölge klasörlerindeki STL'leri okur (sıralı).
+pub fn read_dir(dir: &Path) -> Result<Vec<Bone>> {
+    let mut out = Vec::new();
+    let mut regions: Vec<_> = std::fs::read_dir(dir)
+        .with_context(|| format!("açılamadı: {}", dir.display()))?
+        .collect::<std::io::Result<_>>()?;
+    regions.sort_by_key(|e| e.file_name());
+    for r in regions {
+        if !r.file_type()?.is_dir() {
+            continue;
+        }
+        let region = r.file_name().to_string_lossy().into_owned();
+        let mut files: Vec<_> = std::fs::read_dir(r.path())?.collect::<std::io::Result<_>>()?;
+        files.sort_by_key(|e| e.file_name());
+        for f in files {
+            let file = f.file_name().to_string_lossy().into_owned();
+            let Some(name) = file.strip_suffix(".stl") else {
+                bail!("beklenmeyen dosya: {region}/{file}");
+            };
+            let bytes = std::fs::read(f.path())?;
+            let mut part = stl::parse(name, &bytes)?;
+            stl::reinterpret_as_lps(&mut part);
+            (part.positions, part.indices) = simplify::weld(&part.positions, &part.indices);
+            out.push(Bone {
+                region: region.clone(),
+                name: name.to_owned(),
+                part,
+            });
+        }
+    }
+    if out.is_empty() {
+        bail!("{}: STL yok", dir.display());
+    }
+    Ok(out)
+}
+
+impl Bone {
+    pub fn is(&self, name: &str) -> bool {
+        self.name == name
+    }
+}
+
+/// Diskli omur seviyeleri, yukarıdan aşağı: (BoneHub adı, HRA disk adındaki seviye).
+/// HRA "intervertebral disk of X" = X omurunun **altındaki** disk (C2-C3 için "axis", L6-S1 için "sixth lumbar").
+/// C1'in diski yok. VHF kadınında 6 lomber omur var (BoneHub README ve HRA diskleri doğruluyor).
+pub const LEVELS: [(&str, &str); 24] = [
+    ("VERTEBRA_C2", "axis"),
+    ("VERTEBRA_C3", "third cervical vertebra"),
+    ("VERTEBRA_C4", "fourth cervical vertebra"),
+    ("VERTEBRA_C5", "fifth cervical vertebra"),
+    ("VERTEBRA_C6", "sixth cervical vertebra"),
+    ("VERTEBRA_C7", "seventh cervical vertebra"),
+    ("VERTEBRA_T1", "first thoracic vertebra"),
+    ("VERTEBRA_T2", "second thoracic vertebra"),
+    ("VERTEBRA_T3", "third thoracic vertebra"),
+    ("VERTEBRA_T4", "fourth thoracic vertebra"),
+    ("VERTEBRA_T5", "fifth thoracic vertebra"),
+    ("VERTEBRA_T6", "sixth thoracic vertebra"),
+    ("VERTEBRA_T7", "seventh thoracic vertebra"),
+    ("VERTEBRA_T8", "eighth thoracic vertebra"),
+    ("VERTEBRA_T9", "ninth thoracic vertebra"),
+    ("VERTEBRA_T10", "tenth thoracic vertebra"),
+    ("VERTEBRA_T11", "eleventh thoracic vertebra"),
+    ("VERTEBRA_T12", "twelfth thoracic vertebra"),
+    ("VERTEBRA_L1", "first lumbar vertebra"),
+    ("VERTEBRA_L2", "second lumbar vertebra"),
+    ("VERTEBRA_L3", "third lumbar vertebra"),
+    ("VERTEBRA_L4", "fourth lumbar vertebra"),
+    ("VERTEBRA_L5", "fifth lumbar vertebra"),
+    ("VERTEBRA_L6", "sixth lumbar vertebra"),
+];
+
+/// Kadın bedenine giren BoneHub kemiği.
+pub struct Placed {
+    /// `BH:<dosya adı>`
+    pub key: String,
+    pub name: String,
+    /// Üst yapı grubu anahtarı, ör. `BH:SPINAL_COLUMN`.
+    pub group: String,
+    pub part: ObjPart,
+}
+
+/// Bacak kemikleri (Andreassen setinden geliyor) ve pelvis/sakrum (HRA'dan) BoneHub'dan alınmaz.
+fn skipped(name: &str) -> bool {
+    name.starts_with("HIP_")
+        || name == "SACRUM"
+        || ["FEMUR_", "TIBIA_", "FIBULA_", "PATELLA_"]
+            .iter()
+            .any(|p| name.starts_with(p))
+}
+
+fn ordinal(n: u32) -> &'static str {
+    [
+        "", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth", "eleventh", "twelfth",
+    ]
+    .get(n as usize)
+    .copied()
+    .unwrap_or("?")
+}
+
+/// İngilizce görünen ad: "left seventh rib", "fifth lumbar vertebra", "phalanges of left thumb"...
+pub fn display_name(name: &str) -> String {
+    let (base, side) = if let Some(b) = name.strip_suffix("_LEFT") {
+        (b, Some("left"))
+    } else if let Some(b) = name.strip_suffix("_RIGHT") {
+        (b, Some("right"))
+    } else {
+        (name, None)
+    };
+    let side_pre = side.map(|s| format!("{s} ")).unwrap_or_default();
+    let num = |s: &str| s.parse::<u32>().unwrap_or(0);
+    if let Some(v) = base.strip_prefix("VERTEBRA_") {
+        let (region, n) = v.split_at(1);
+        return match (region, num(n)) {
+            ("C", 1) => "atlas".into(),
+            ("C", 2) => "axis".into(),
+            ("C", k) => format!("{} cervical vertebra", ordinal(k)),
+            ("T", k) => format!("{} thoracic vertebra", ordinal(k)),
+            ("L", k) => format!("{} lumbar vertebra", ordinal(k)),
+            _ => v.to_lowercase(),
+        };
+    }
+    if let Some(k) = base.strip_prefix("RIB_") {
+        return format!("{side_pre}{} rib", ordinal(num(k)));
+    }
+    if let Some(k) = base.strip_prefix("METACARPAL_") {
+        return format!("{side_pre}{} metacarpal", ordinal(num(k)));
+    }
+    if let Some(k) = base.strip_prefix("METATARSAL_") {
+        return format!("{side_pre}{} metatarsal", ordinal(num(k)));
+    }
+    if let Some(k) = base.strip_prefix("PHALANGE_HAND_") {
+        let f = [
+            "",
+            "thumb",
+            "index finger",
+            "middle finger",
+            "ring finger",
+            "little finger",
+        ];
+        return format!(
+            "phalanges of {side_pre}{}",
+            f.get(num(k) as usize).unwrap_or(&"?")
+        );
+    }
+    if let Some(k) = base.strip_prefix("PHALANGE_FOOT_") {
+        let f = [
+            "",
+            "great toe",
+            "second toe",
+            "third toe",
+            "fourth toe",
+            "little toe",
+        ];
+        return format!(
+            "phalanges of {side_pre}{}",
+            f.get(num(k) as usize).unwrap_or(&"?")
+        );
+    }
+    match base {
+        "SKULL_CRANIAL_MAXILLA" => "cranium and maxilla".into(),
+        "SKULL_MANDIBLE" => "mandible".into(),
+        "STERNUM" => "sternum (BoneHub)".into(),
+        _ => format!("{side_pre}{}", base.to_lowercase().replace('_', " ")),
+    }
+}
+
+/// Kemiklerin HRA kadın bedenine yerleşimi (segment başına katı, kullanıcı kararı 7 Ara 2026).
+/// `hra(key)`: HRA parçası; `discs`: seviye adı ("axis", "sixth lumbar vertebra"...) -> HRA disk parçası.
+pub fn place<'a>(
+    bones: Vec<Bone>,
+    hra: impl Fn(&str) -> Option<&'a ObjPart>,
+    disc: impl Fn(&str) -> Option<&'a ObjPart>,
+) -> Result<Vec<Placed>> {
+    use crate::icp::{self, IcpOptions, Similarity};
+    use crate::vhf::sample;
+    let find = |n: &str| -> Result<&ObjPart> {
+        bones
+            .iter()
+            .find(|b| b.is(n))
+            .map(|b| &b.part)
+            .with_context(|| format!("BoneHub'da yok: {n}"))
+    };
+    let need = |k: &str| hra(k).with_context(|| format!("HRA'da yok: {k}"));
+    let opts = |trim: f64, max_dist: f64| IcpOptions {
+        iterations: 200,
+        trim,
+        with_scale: false,
+        max_dist,
+        cell: 0.004,
+    };
+    let mut transforms: std::collections::BTreeMap<String, Similarity> = Default::default();
+
+    // 1. Pelvis: başlangıç çerçevesi.
+    let mut hra_pelvis = vec![need("HRA:VH_F_sacrum")?, need("HRA:VH_F_coccyx")?];
+    for b in ["pubis", "ilium", "ischium"] {
+        for s in ["L", "R"] {
+            hra_pelvis.push(need(&format!("HRA:VH_F_{b}_compact_bone_{s}"))?);
+        }
+    }
+    let pelvis = crate::vhf::align(
+        &[find("HIP_LEFT")?, find("HIP_RIGHT")?, find("SACRUM")?],
+        &hra_pelvis,
+    );
+    println!("bonehub pelvis: rms {:.2} mm", pelvis.rms * 1000.0);
+
+    // 2. Omurlar, aşağıdan yukarı: çevredeki 4 disk (HRA) -> komşu omurlar (BoneHub); sonra tersi.
+    let mut hra_to_bh = pelvis.transform.inverse();
+    let mut report = Vec::new();
+    for i in (0..LEVELS.len()).rev() {
+        let lo = i.saturating_sub(2);
+        let hi = (i + 1).min(LEVELS.len() - 1);
+        let discs: Vec<&ObjPart> = (lo..=hi)
+            .map(|j| disc(LEVELS[j].1).with_context(|| format!("HRA diski yok: {}", LEVELS[j].1)))
+            .collect::<Result<_>>()?;
+        let mut verts: Vec<&ObjPart> = (lo..=(hi + 1).min(LEVELS.len() - 1))
+            .map(|j| find(LEVELS[j].0))
+            .collect::<Result<_>>()?;
+        if hi + 1 >= LEVELS.len() {
+            verts.push(find("SACRUM")?); // L6-S1 diski sakruma dokunur
+        }
+        let r = icp::icp_from(
+            &sample(&discs, 20_000),
+            sample(&verts, 100_000),
+            opts(0.3, 0.03),
+            hra_to_bh,
+        );
+        hra_to_bh = r.transform;
+        transforms.insert(LEVELS[i].0.to_owned(), r.transform.inverse());
+        report.push(format!(
+            "{} {:.1}",
+            LEVELS[i].0.trim_start_matches("VERTEBRA_"),
+            r.rms * 1000.0
+        ));
+    }
+    report.reverse();
+    println!("bonehub omurlar (disk rms, mm): {}", report.join(", "));
+    let t_of = |n: &str| transforms.get(n).copied();
+    let c2 = t_of("VERTEBRA_C2").unwrap();
+
+    // 3. Sternum: kendi HRA karşılığına, T4'ün dönüşümünden başlayarak.
+    let st_hra = [need("HRA:VH_F_sternum")?, need("HRA:VH_F_manubrium")?];
+    let st = icp::icp_from(
+        &sample(&[find("STERNUM")?], 30_000),
+        sample(&st_hra, 100_000),
+        opts(0.1, 0.05),
+        t_of("VERTEBRA_T4").unwrap(),
+    );
+    println!(
+        "bonehub sternum: rms {:.2} mm (T4 dönüşümüne göre {:.1}° fark)",
+        st.rms * 1000.0,
+        st.transform
+            .compose(&t_of("VERTEBRA_T4").unwrap().inverse())
+            .angle_deg()
+    );
+
+    // 4. Baldır (ayaklar için): BoneHub tibia+fibula -> HRA tibia+fibula.
+    let mut shank: std::collections::BTreeMap<&str, Similarity> = Default::default();
+    for (side, s) in [("LEFT", "L"), ("RIGHT", "R")] {
+        let r = icp::icp_from(
+            &sample(
+                &[
+                    find(&format!("TIBIA_{side}"))?,
+                    find(&format!("FIBULA_{side}"))?,
+                ],
+                30_000,
+            ),
+            sample(
+                &[
+                    need(&format!("HRA:VH_F_tibia_{s}"))?,
+                    need(&format!("HRA:VH_F_fibula_{s}"))?,
+                ],
+                200_000,
+            ),
+            opts(0.1, 0.05),
+            pelvis.transform,
+        );
+        println!("bonehub baldır {side}: rms {:.2} mm", r.rms * 1000.0);
+        shank.insert(side, r.transform);
+    }
+
+    // 5. Kollar: HRA'da kol kemiği yok; BT'de kollar karın üstünde kıvrık, HRA derisinde yana açık.
+    //    Omuz kemeri göğüsle (T2) gider; humerus / ön kol / el deri eksenlerine döndürülür (arm.rs).
+    let thorax = t_of("VERTEBRA_T2").unwrap();
+    let skin = need("HRA:VH_F_skin")?;
+    let mut arm_t: std::collections::BTreeMap<String, Similarity> = Default::default();
+    for side in ["LEFT", "RIGHT"] {
+        let get = |n: &str| find(&format!("{n}_{side}"));
+        let hand: Vec<&ObjPart> = bones
+            .iter()
+            .filter(|b| b.region == format!("HAND_{side}"))
+            .map(|b| &b.part)
+            .collect();
+        let fit = crate::arm::fit(
+            &[get("HUMERUS")?],
+            &[get("RADIUS")?, get("ULNA")?],
+            &hand,
+            skin,
+            thorax,
+            side == "LEFT",
+        )?;
+        println!("bonehub kol {side}: {}", fit.report);
+        arm_t.insert(format!("HUMERUS_{side}"), fit.upper);
+        for n in ["RADIUS", "ULNA"] {
+            arm_t.insert(format!("{n}_{side}"), fit.forearm);
+        }
+        for b in bones.iter().filter(|b| b.region == format!("HAND_{side}")) {
+            arm_t.insert(b.name.clone(), fit.hand);
+        }
+    }
+
+    // 6. Yerleştir.
+    let mut out = Vec::new();
+    for b in bones {
+        if skipped(&b.name) {
+            continue;
+        }
+        let side = if b.name.ends_with("_LEFT") {
+            "LEFT"
+        } else {
+            "RIGHT"
+        };
+        let t = if let Some(t) = t_of(&b.name) {
+            t
+        } else if b.name == "VERTEBRA_C1" || b.region == "SKULL" {
+            c2
+        } else if let Some(k) = b.name.strip_prefix("RIB_") {
+            let level = k.split('_').next().unwrap_or("0");
+            t_of(&format!("VERTEBRA_T{level}")).with_context(|| format!("{}: omur yok", b.name))?
+        } else if b.name == "STERNUM" {
+            st.transform
+        } else if b.region.starts_with("FOOT_") {
+            shank[side]
+        } else if let Some(t) = arm_t.get(&b.name) {
+            *t
+        } else if b.region.starts_with("UPPER_EXTREMITY_") {
+            thorax // klavikula, skapula
+        } else {
+            bail!("{}: segment kuralı yok", b.name);
+        };
+        let mut part = b.part;
+        for v in &mut part.positions {
+            *v = t.apply(v.map(f64::from)).map(|x| x as f32);
+        }
+        let key = format!("BH:{}", b.name);
+        part.file_id = b.name.clone();
+        part.concept = Some(key.clone());
+        out.push(Placed {
+            key,
+            name: display_name(&b.name),
+            group: format!("BH:{}", b.region),
+            part,
+        });
+    }
+    Ok(out)
+}
+
+/// Grup düğümünün görünen adı.
+pub fn group_name(region: &str) -> String {
+    match region {
+        "SPINAL_COLUMN" => "vertebral column".into(),
+        "THORAX" => "bones of thorax".into(),
+        "SKULL" => "skull".into(),
+        r => r.to_lowercase().replace('_', " "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(display_name("VERTEBRA_L6"), "sixth lumbar vertebra");
+        assert_eq!(display_name("VERTEBRA_C1"), "atlas");
+        assert_eq!(display_name("RIB_7_RIGHT"), "right seventh rib");
+        assert_eq!(
+            display_name("PHALANGE_HAND_1_LEFT"),
+            "phalanges of left thumb"
+        );
+        assert_eq!(display_name("METATARSAL_5_RIGHT"), "right fifth metatarsal");
+        assert_eq!(display_name("CLAVICLE_LEFT"), "left clavicle");
+        assert!(skipped("FEMUR_LEFT") && skipped("SACRUM") && !skipped("TALUS_LEFT"));
+    }
+}

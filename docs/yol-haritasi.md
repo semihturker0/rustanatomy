@@ -53,7 +53,11 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
     eklem başına 8-13° farklı duruşta), femur/tibia/fibula/patella VHF'den (HRA'dakiler çıkarıldı), pelvis
     HRA'dan. Kas/kıkırdak/bağ: köşe çoğunluğu en yakın segment. Kadında 76 kas. Segment RMS 2,3-2,7 mm.
     Ekran görüntüsüyle doğrulandı; bilinen sorunlar aşağıda "Revizyon".
-  - [ ] adım 3: üst gövde iskelet/kas erkekten uyarlama
+  - [x] adım 3a: üst gövde iskeleti BoneHub'dan (aynı kadın, 143 kemik; erkekten uyarlama gereksiz kaldı):
+    omur başına HRA disklerine, kaburgalar omurla, sternum kendi HRA karşılığına, kafatası C2 ile, ayaklar BoneHub
+    (Andreassen ayakları çıktı). Kollar deri eksenlerine (`arm.rs`, ileri kinematik). Dirsek boşluğu erkekten
+    (`MALE:` anahtarı, `approx`, panelde "yaklaşık"). Ekran görüntüsüyle doğrulandı.
+  - [ ] adım 3b: üst gövde kasları erkekten (BodyParts3D) kadının gerçek kemiklerine uyarlama ("yaklaşık")
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"
@@ -100,3 +104,10 @@ Açık lisanslı tam kadın iskelet + kas seti yok (araştırma: docs/veri-kayna
   listeler). Gerekirse yumuşak deformasyon (eklem çevresinde dönüşüm karışımı).
 - **Dizde çift yüzey:** HRA diz dosyasının kondil/kıkırdak/entez yamaları VHF femurunun üstünde (~2-3 mm) yer yer
   çift görünüyor. Seçenek: VHF kıkırdağı varken HRA yamalarını gizlemek ya da VHF femuruna izdüşürmek.
+- **Dirsek dolgusu:** erkekten gelen distal humerus / proksimal radius-ulna ile BoneHub'ın kesik ucu arasında yer
+  yer ~1 cm boşluk ya da düz kesik kenar (özellikle sağ ulna: BoneHub'da 151 mm, erkekte 255 mm).
+- **Kafatası konumu:** C2 ile taşınıyor; baş derisine göre birkaç mm yana kaymış görünüyor (ölçülmedi); beyin
+  kutusu kafatası kutusuna tam sığmıyor (beyin sapı olabilir, doğrulanmadı).
+- **Ayak parmakları** deriden hafif taşıyor (BoneHub ayakları da BT'deki aşağı bükülü duruşta).
+- **"Fit" (temsili) deri seçeneği** (kullanıcı isteği 7 Ara 2026): gerçek deri varsayılan kalır; kaslar bitince
+  kas katmanının üstüne sarılmış ince bir dış yüzey, panelde "temsili" işaretli. Karar bekliyor.

@@ -52,6 +52,34 @@ impl Similarity {
         [0, 1, 2].map(|i| self.scale * dot(r[i], p) + self.trans[i])
     }
 
+    /// Ters dönüşüm: x = (R^T (y - t)) / s.
+    pub fn inverse(&self) -> Similarity {
+        let r = &self.rot;
+        let rt = [0, 1, 2].map(|i| [r[0][i], r[1][i], r[2][i]]);
+        let s = 1.0 / self.scale;
+        let t = [0, 1, 2].map(|i| -s * dot(rt[i], self.trans));
+        Similarity {
+            scale: s,
+            rot: rt,
+            trans: t,
+        }
+    }
+
+    /// Önce `other`, sonra `self`: x -> self(other(x)).
+    pub fn compose(&self, other: &Similarity) -> Similarity {
+        let mut rot = [[0.0; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                rot[i][j] = (0..3).map(|k| self.rot[i][k] * other.rot[k][j]).sum();
+            }
+        }
+        Similarity {
+            scale: self.scale * other.scale,
+            rot,
+            trans: self.apply(other.trans),
+        }
+    }
+
     /// Dönme açısı (derece), rapor için.
     pub fn angle_deg(&self) -> f64 {
         let tr = self.rot[0][0] + self.rot[1][1] + self.rot[2][2];
@@ -272,10 +300,16 @@ pub struct IcpResult {
 /// `src`'yi `dst`'ye hizalar. Başlangıç: ağırlık merkezleri çakıştırılır (dönme yok).
 pub fn icp(src: &[V3], dst: Vec<V3>, o: IcpOptions) -> IcpResult {
     let (cs, cd) = (centroid(src), centroid(&dst));
-    let mut t = Similarity {
+    let init = Similarity {
         trans: sub(cd, cs),
         ..Similarity::IDENTITY
     };
+    icp_from(src, dst, o, init)
+}
+
+/// `icp`, ama verilen başlangıç dönüşümünden (ör. komşu omurun sonucu).
+pub fn icp_from(src: &[V3], dst: Vec<V3>, o: IcpOptions, init: Similarity) -> IcpResult {
+    let mut t = init;
     let grid = Grid::new(dst, o.cell);
     let mut last_rms = f64::INFINITY;
     let mut result = IcpResult {
@@ -398,6 +432,23 @@ mod tests {
         let rigid = Similarity { scale: 1.0, ..t };
         let dst: Vec<V3> = src.iter().map(|p| rigid.apply(*p)).collect();
         assert_close(&horn(&src, &dst, false), &rigid, 1e-9);
+    }
+
+    #[test]
+    fn inverse_and_compose() {
+        let t = known();
+        let p = [0.1, -0.2, 0.3];
+        let back = t.inverse().apply(t.apply(p));
+        let both = t.compose(&t.inverse()).apply(p);
+        for i in 0..3 {
+            assert!((back[i] - p[i]).abs() < 1e-12);
+            assert!((both[i] - p[i]).abs() < 1e-12);
+        }
+        let twice = t.compose(&t).apply(p);
+        let seq = t.apply(t.apply(p));
+        for i in 0..3 {
+            assert!((twice[i] - seq[i]).abs() < 1e-12);
+        }
     }
 
     #[test]

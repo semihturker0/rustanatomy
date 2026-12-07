@@ -3,6 +3,7 @@
 # - BodyParts3D 4.0 (~145 MB), CC BY 4.0          -> data/raw/bodyparts3d/
 # - Human Reference Atlas kadın seti (~330 MB), CC BY 4.0 -> data/raw/hra-female/
 # - Andreassen vd. 2023 VHF alt ekstremite (~88 MB), CC BY 4.0 -> data/raw/vhf-legs/ (elle; aşağıya bkz.)
+# - BoneHub Visible Human kadın tam iskelet (~290 MB), CC BY 4.0 -> data/raw/bonehub-female/
 # Lisans ve atıflar: docs/lisans-atif.md
 set -euo pipefail
 
@@ -116,6 +117,24 @@ else
     "https://digitalcommons.du.edu/cgi/viewcontent.cgi?filename=3&article=1001&context=visiblehuman&type=additional"
   mv "$ROOT/vhf-legs/final-stl.zip.part" "$ROOT/vhf-legs/final-stl.zip"
 fi
+
+# BoneHub Visible Human tam iskelet, yalnız kadın STL'leri (CC BY 4.0, ~290 MB, 143 dosya).
+# Sürüm sabit (7 Ara 2026). Dosya listesi Hugging Face API'sinden; klasör yapısı korunur.
+# Bkz. docs/lisans-atif.md, docs/veri-kaynaklari.md.
+BONEHUB_REV=9cdfccfc74a42ea657c2adf055513e6371239f49
+BONEHUB="https://huggingface.co/datasets/BoneHub/visible-human-3d-models"
+mkdir -p "$ROOT/bonehub-female"
+curl -fsSL --retry 3 "https://huggingface.co/api/datasets/BoneHub/visible-human-3d-models/tree/$BONEHUB_REV?recursive=true" \
+  | grep -o '"path":"visible_human_3d_models/CT/Mesh/02_Female/[^"]*\.stl"' | cut -d'"' -f4 \
+  | while read -r p; do
+      rel="${p#visible_human_3d_models/CT/Mesh/02_Female/}"
+      dest="$ROOT/bonehub-female/$rel"
+      if [[ -s "$dest" ]]; then echo "var: $rel"; continue; fi
+      mkdir -p "$(dirname "$dest")"
+      echo "+ curl bonehub-female/$rel"
+      curl -fL --retry 3 -s -o "$dest.part" "$BONEHUB/resolve/$BONEHUB_REV/$p"
+      mv "$dest.part" "$dest"
+    done
 
 echo
 echo "Bitti: $ROOT"

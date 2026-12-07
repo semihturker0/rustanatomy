@@ -11,6 +11,8 @@
 //! inclusion_relation tek ebeveynli bir ağaç; sistem ataması için değil, yalnız `parent` için kullanılır.
 
 mod ao;
+mod arm;
+mod bonehub;
 mod bp3d;
 mod glb;
 mod hra;
@@ -97,6 +99,37 @@ fn reduce_system(parts: &mut [&mut ObjPart], budget: usize) -> (f64, Vec<(f64, S
             ));
         }
     }
+    // Ters sarımlı (içi dışına) parçalar: normaller içe döner, ışık arkadan gelir, yüzey gri görünür.
+    // İşaretli hacim negatifse sarım çevrilir. (Kapalı olmayan ince yüzeylerde hacim anlamsız: yalnız
+    // belirgin negatif hacim çevrilir.)
+    let mut flipped = Vec::new();
+    for p in parts.iter_mut() {
+        if !is_closed(&p.indices) {
+            continue;
+        }
+        let v = simplify::volume(&p.positions, &p.indices);
+        let (min, max) = p.bounds();
+        let bbox: f64 = (0..3).map(|i| (max[i] - min[i]) as f64).product();
+        if v < -0.05 * bbox {
+            for t in p.indices.as_chunks_mut::<3>().0 {
+                t.swap(1, 2);
+            }
+            flipped.push(p.file_id.clone());
+        }
+    }
+    if !flipped.is_empty() {
+        println!(
+            "  ters sarım düzeltildi ({}): {}",
+            flipped.len(),
+            flipped
+                .iter()
+                .take(12)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+                + if flipped.len() > 12 { ", …" } else { "" }
+        );
+    }
     for p in parts.iter_mut() {
         p.normals = simplify::normals(&p.positions, &p.indices);
     }
@@ -104,12 +137,24 @@ fn reduce_system(parts: &mut [&mut ObjPart], budget: usize) -> (f64, Vec<(f64, S
     (threshold, changes)
 }
 
+/// Her kenarı tam iki üçgen paylaşıyor mu (kapalı yüzey; weld edilmiş indekslerle)?
+fn is_closed(indices: &[u32]) -> bool {
+    let mut edges: std::collections::HashMap<(u32, u32), u32> = Default::default();
+    for t in indices.as_chunks::<3>().0 {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    !edges.is_empty() && edges.values().all(|&n| n == 2)
+}
+
 /// AO: yarım küreye atılan ışın sayısı ve en uzun ışın (metre). 4 cm kemik çukurlarını ve kas
 /// aralarını yakalar; kol-gövde gibi büyük gölgeler yönlü ışığın işi.
 const AO_SAMPLES: usize = 32;
 const AO_DIST: f32 = 0.04;
-/// Tamamen kapalı bir köşe taban renginin bu kadarına iner (1 - güç).
-const AO_STRENGTH: f32 = 0.7;
+/// Tamamen kapalı bir köşe taban renginin bu kadarına iner (1 - güç). 0,7 kemikleri gri gösteriyordu
+/// (iskelette ortalama çarpan 0,66-0,72; kullanıcı geri bildirimi 7 Ara 2026), 0,35 girintileri okutur, beyazı korur.
+const AO_STRENGTH: f32 = 0.35;
 
 /// Sistemin kendi geometrisine göre köşe başına AO pişirir.
 fn bake_ao(parts: &mut [&mut ObjPart]) {
@@ -125,8 +170,12 @@ fn bake_ao(parts: &mut [&mut ObjPart]) {
             .map(|x| 1.0 - AO_STRENGTH * (1.0 - x))
             .collect();
     }
+    let all: Vec<f32> = parts.iter().flat_map(|p| p.ao.iter().copied()).collect();
+    let mean = all.iter().sum::<f32>() / all.len().max(1) as f32;
+    let dark = all.iter().filter(|x| **x < 0.6).count() as f32 / all.len().max(1) as f32;
     eprintln!(
-        "  ao: {verts} köşe, {:.1} sn",
+        "  ao: {verts} köşe, ortalama çarpan {mean:.2}, < 0,6 olan %{:.0}, {:.1} sn",
+        dark * 100.0,
         start.elapsed().as_secs_f32()
     );
 }
@@ -273,9 +322,26 @@ fn main() -> Result<()> {
         fs::create_dir_all(&female_models)
             .with_context(|| format!("oluşturulamadı: {}", female_models.display()))?;
         let (mut nodes, mut systems_of) = read_hra_female(&hra_dir)?;
+        // BoneHub önce: ayaklar için HRA tibia/fibula'ya hizalanır (VHF adımı onları HRA'dan çıkarır).
+        let bh_dir = raw_root.join("bonehub-female");
+        let with_bonehub = bh_dir.exists();
+        if with_bonehub {
+            let male_bone = |fma: &str| -> Option<&ObjPart> {
+                groups
+                    .get(&System::Skeletal)
+                    .and_then(|g| g.get(fma))
+                    .and_then(|v| v.first().copied())
+            };
+            add_bonehub(&bh_dir, &mut nodes, &mut systems_of, &male_bone)?;
+        } else {
+            eprintln!(
+                "uyarı: {} yok, kadın üst gövde iskeleti atlandı (scripts/fetch-data.sh)",
+                bh_dir.display()
+            );
+        }
         let vhf_zip = raw_root.join("vhf-legs/final-stl.zip");
         if vhf_zip.exists() {
-            add_vhf_legs(&vhf_zip, &mut nodes, &mut systems_of)?;
+            add_vhf_legs(&vhf_zip, &mut nodes, &mut systems_of, with_bonehub)?;
         } else {
             eprintln!(
                 "uyarı: {} yok, kadın bacak kas/kemikleri atlandı (docs/yol-haritasi.md)",
@@ -331,6 +397,7 @@ fn main() -> Result<()> {
                     min,
                     max,
                     ontology: n.ontology.clone(),
+                    approx: key.starts_with("MALE:"),
                 });
             }
         }
@@ -370,10 +437,160 @@ fn main() -> Result<()> {
 /// VHF bacak setini (Andreassen vd.) kadın bedenine ekler: segment başına HRA'ya hizalanır (`vhf.rs`),
 /// HRA'nın diz dosyasındaki femur/tibia/fibula/patella VHF'ninkilerle değiştirilir.
 /// Kas -> kas sistemi; kemik, kıkırdak, bağ -> iskelet.
+/// BoneHub kadın iskeletini (omurga, kaburgalar, sternum, kafatası, kollar, eller, ayaklar) ekler
+/// (`bonehub.rs`). Denetim: HRA beyninin kafatasına uzaklığı.
+fn add_bonehub<'m>(
+    dir: &Path,
+    nodes: &mut Vec<hra::HraNode>,
+    systems: &mut BTreeMap<String, System>,
+    male: &dyn Fn(&str) -> Option<&'m ObjPart>,
+) -> Result<()> {
+    let start = std::time::Instant::now();
+    let bones = bonehub::read_dir(dir)?;
+    let placed = {
+        let by_key: BTreeMap<&str, &ObjPart> = nodes
+            .iter()
+            .filter_map(|n| n.part.as_ref().map(|p| (n.key.as_str(), p)))
+            .collect();
+        let by_name: BTreeMap<&str, &ObjPart> = nodes
+            .iter()
+            .filter_map(|n| n.part.as_ref().map(|p| (n.name.as_str(), p)))
+            .collect();
+        bonehub::place(
+            bones,
+            |k| by_key.get(k).copied(),
+            |level| {
+                by_name
+                    .get(format!("intervertebral disk of {level}").as_str())
+                    .copied()
+            },
+        )?
+    };
+    // Denetim: beyin (sinir sistemi, Y > 0,65 m) kafatasının içinde mi? Ortanca uzaklık iç yüzeye.
+    {
+        let skull: Vec<&ObjPart> = placed
+            .iter()
+            .filter(|p| p.key == "BH:SKULL_CRANIAL_MAXILLA")
+            .map(|p| &p.part)
+            .collect();
+        let brain: Vec<&ObjPart> = nodes
+            .iter()
+            .filter(|n| systems.get(&n.key) == Some(&System::Nervous))
+            .filter_map(|n| n.part.as_ref())
+            .filter(|p| p.bounds().0[1] > 0.65)
+            .collect();
+        let grid = icp::Grid::new(vhf::sample(&skull, 300_000), 0.004);
+        let mut d: Vec<f64> = vhf::sample(&brain, 20_000)
+            .into_iter()
+            .map(|q| grid.nearest(q, 0.1).map_or(0.1, |x| x.1.sqrt()) * 1000.0)
+            .collect();
+        d.sort_by(f64::total_cmp);
+        let (smin, smax) = obj::bounds(
+            &skull
+                .iter()
+                .flat_map(|p| <[_; 2]>::from(p.bounds()))
+                .collect::<Vec<_>>(),
+        );
+        let (bmin, bmax) = obj::bounds(
+            &brain
+                .iter()
+                .flat_map(|p| <[_; 2]>::from(p.bounds()))
+                .collect::<Vec<_>>(),
+        );
+        let inside = (0..3).all(|i| bmin[i] >= smin[i] && bmax[i] <= smax[i]);
+        println!(
+            "bonehub denetim: beyin -> kafatası ortanca {:.1} mm, %10 {:.1} mm; beyin kutusu kafatası kutusunun içinde: {inside}",
+            d[d.len() / 2],
+            d[d.len() / 10]
+        );
+    }
+    // Dirsek: eksik distal humerus / proksimal radius-ulna erkek kemiğinden (yaklaşık, `MALE:` anahtarı).
+    let mut placed = placed;
+    for (side, s, side_word) in [("LEFT", "left", "Left"), ("RIGHT", "right", "Right")] {
+        for (bone, male_fma, distal, what) in [
+            (
+                "HUMERUS",
+                if s == "left" { "FMA23131" } else { "FMA23130" },
+                true,
+                "distal humerus",
+            ),
+            (
+                "RADIUS",
+                if s == "left" { "FMA23465" } else { "FMA23464" },
+                false,
+                "proximal radius",
+            ),
+            (
+                "ULNA",
+                if s == "left" { "FMA23468" } else { "FMA23467" },
+                false,
+                "proximal ulna",
+            ),
+        ] {
+            let Some(m) = male(male_fma) else {
+                bail!("erkek modelde yok: {male_fma}");
+            };
+            let f = placed
+                .iter()
+                .find(|p| p.key == format!("BH:{bone}_{side}"))
+                .with_context(|| format!("BoneHub'da yok: {bone}_{side}"))?;
+            let (mut part, rep) = arm::fill_gap(m, &f.part, distal);
+            println!("dirsek {side_word} {what}: {rep}");
+            if part.indices.is_empty() {
+                continue;
+            }
+            let key = format!("MALE:{}_{}", what.replace(' ', "_"), side);
+            part.file_id = key.trim_start_matches("MALE:").to_owned();
+            part.concept = Some(key.clone());
+            placed.push(bonehub::Placed {
+                key,
+                name: format!("{s} {what} (approximate, adapted from male model)"),
+                group: format!("BH:UPPER_EXTREMITY_{side}"),
+                part,
+            });
+        }
+    }
+    let mut groups = BTreeSet::new();
+    for p in placed {
+        if groups.insert(p.group.clone()) {
+            nodes.push(hra::HraNode {
+                key: p.group.clone(),
+                name: bonehub::group_name(p.group.trim_start_matches("BH:")),
+                ontology: None,
+                parent: None,
+                part: None,
+            });
+        }
+        systems.insert(p.key.clone(), System::Skeletal);
+        nodes.push(hra::HraNode {
+            key: p.key,
+            name: p.name,
+            ontology: None,
+            parent: Some(p.group),
+            part: Some(p.part),
+        });
+    }
+    println!("bonehub: bitti ({:.1} sn)", start.elapsed().as_secs_f32());
+    Ok(())
+}
+
+/// Andreassen'in ayak kemikleri: BoneHub varken onunkiler kullanılır (metatars ve parmaklar ayrı).
+const VHF_FOOT_BONES: [&str; 8] = [
+    "Calcaneus",
+    "Cuboid",
+    "IntermediateCuneiform",
+    "LateralCuneiform",
+    "MedialCuneiform",
+    "Navicular",
+    "Phalanges",
+    "Talus",
+];
+
 fn add_vhf_legs(
     zip: &Path,
     nodes: &mut Vec<hra::HraNode>,
     systems: &mut BTreeMap<String, System>,
+    without_feet: bool,
 ) -> Result<()> {
     let start = std::time::Instant::now();
     let parts = vhf::read_zip(zip)?;
@@ -392,6 +609,12 @@ fn add_vhf_legs(
     // Üst yapı grupları: taraf + doku.
     let mut groups = BTreeSet::new();
     for p in placed {
+        if without_feet
+            && p.tissue == vhf::Tissue::Bone
+            && VHF_FOOT_BONES.contains(&p.name.as_str())
+        {
+            continue;
+        }
         let group = format!("VHF:{:?}_{:?}", p.side, p.tissue);
         if groups.insert(group.clone()) {
             let side = if p.side == vhf::Side::Left {
@@ -630,7 +853,7 @@ fn srgb_to_linear(c: f32) -> f32 {
 /// Sistem renkleri, **sRGB** (ekranda görünen). Yazarken doğrusala çevrilir (`materials`).
 fn color(s: System) -> [f32; 3] {
     match s {
-        System::Skeletal => [0.89, 0.85, 0.74],
+        System::Skeletal => [0.94, 0.91, 0.83],
         System::Muscular => [0.70, 0.20, 0.18],
         System::Nervous => [0.95, 0.85, 0.35],
         System::Cardiovascular => [0.75, 0.10, 0.12],
@@ -665,6 +888,9 @@ struct PartJson {
     /// Kaynağın ontoloji kimliği (HRA: FMA ya da UBERON); BodyParts3D'te anahtar zaten FMA.
     #[serde(skip_serializing_if = "Option::is_none")]
     ontology: Option<String>,
+    /// Erkek modelden uyarlandı (yaklaşık; anahtar `MALE:` ile başlar). Yalnız true iken yazılır.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    approx: bool,
 }
 
 fn ser_system<S: serde::Serializer>(s: &System, ser: S) -> Result<S::Ok, S::Error> {
@@ -709,6 +935,7 @@ fn parts_json(
                 min,
                 max,
                 ontology: None,
+                approx: false,
             });
         }
     }

@@ -1,0 +1,435 @@
+//! Kadın kollarını HRA derisine oturtma (kullanıcı kararı 7 Ara 2026: segment başına katı, deriye göre).
+//!
+//! HRA'da kol kemiği yok; BoneHub kemikleri BT'deki kadavra duruşunda (kollar karın üstünde kıvrık),
+//! HRA derisinde kollar yana açık. Kemik şekli korunur, yalnız eklem açıları değişir (ileri kinematik):
+//! 1. deri ekseni: omuzdan elin en dış noktasına doğru, dilim merkezlerinden (`centerline`);
+//! 2. humerus omuz eklemi etrafında üst kol eksenine, ön kol dirsek etrafında ön kol eksenine,
+//!    el bilek etrafında el eksenine döner; avuç yönü elin deri yüzeyinin düzleminden.
+//!
+//! Sonuç "yaklaşık"tır: deri ekseni kemik eksenine birebir denk değildir (kas/yağ dağılımı).
+
+use crate::icp::{Similarity, V3};
+use crate::obj::ObjPart;
+use crate::vhf::sample;
+use anyhow::{ensure, Result};
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn mul(a: V3, k: f64) -> V3 {
+    a.map(|x| x * k)
+}
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn norm(a: V3) -> V3 {
+    let n = dot(a, a).sqrt();
+    mul(a, 1.0 / n)
+}
+fn mid(a: V3, b: V3) -> V3 {
+    mul(add(a, b), 0.5)
+}
+fn mat_vec(r: &[[f64; 3]; 3], v: V3) -> V3 {
+    [0, 1, 2].map(|i| dot(r[i], v))
+}
+
+/// Ağırlık merkezi ve ana eksenler (özdeğere göre büyükten küçüğe), simetrik 3x3 Jacobi.
+// Jacobi iki satırı birlikte döndürür: indeksli döngü formülü olduğu gibi gösterir.
+#[allow(clippy::needless_range_loop)]
+pub(crate) fn pca(pts: &[V3]) -> (V3, [V3; 3]) {
+    let n = pts.len() as f64;
+    let c = pts.iter().fold([0.0; 3], |s, p| add(s, mul(*p, 1.0 / n)));
+    let mut a = [[0.0f64; 3]; 3];
+    for p in pts {
+        let d = sub(*p, c);
+        for i in 0..3 {
+            for j in 0..3 {
+                a[i][j] += d[i] * d[j] / n;
+            }
+        }
+    }
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..50 {
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q].abs() < 1e-18 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let t = if theta == 0.0 { 1.0 } else { t };
+            let (cs, sn) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
+            for k in 0..3 {
+                let (akp, akq) = (a[k][p], a[k][q]);
+                a[k][p] = cs * akp - sn * akq;
+                a[k][q] = sn * akp + cs * akq;
+            }
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = cs * apk - sn * aqk;
+                a[q][k] = sn * apk + cs * aqk;
+            }
+            for row in v.iter_mut() {
+                let (vp, vq) = (row[p], row[q]);
+                row[p] = cs * vp - sn * vq;
+                row[q] = sn * vp + cs * vq;
+            }
+        }
+    }
+    let mut idx = [0usize, 1, 2];
+    idx.sort_by(|&i, &j| a[j][j].total_cmp(&a[i][i]));
+    (c, idx.map(|k| norm([v[0][k], v[1][k], v[2][k]])))
+}
+
+/// `a`yı `b`ye götüren en küçük dönme (Rodrigues).
+pub(crate) fn rot_between(a: V3, b: V3) -> [[f64; 3]; 3] {
+    let (a, b) = (norm(a), norm(b));
+    let v = cross(a, b);
+    let c = dot(a, b);
+    let s = dot(v, v).sqrt();
+    if s < 1e-12 {
+        // paralel (ters paralel kollarda beklenmiyor)
+        return Similarity::IDENTITY.rot;
+    }
+    rot_axis(mul(v, 1.0 / s), s.atan2(c))
+}
+
+/// Birim eksen etrafında açı kadar dönme.
+fn rot_axis(k: V3, ang: f64) -> [[f64; 3]; 3] {
+    let (s, c) = ang.sin_cos();
+    let t = 1.0 - c;
+    let [x, y, z] = k;
+    [
+        [t * x * x + c, t * x * y - s * z, t * x * z + s * y],
+        [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
+        [t * x * z - s * y, t * y * z + s * x, t * z * z + c],
+    ]
+}
+
+/// `p` noktası etrafında dönme.
+pub(crate) fn about(p: V3, r: [[f64; 3]; 3]) -> Similarity {
+    Similarity {
+        scale: 1.0,
+        rot: r,
+        trans: sub(p, mat_vec(&r, p)),
+    }
+}
+
+/// `p`'den çıkan, `len` uzunluklu deri ekseni: `r` yarıçaplı silindirdeki deri noktalarının 1 cm'lik
+/// dilim merkezlerine doğru yönlerin uzaklıkla ağırlıklı ortalaması. Birkaç kez yinelenir.
+/// Dönen: (yön, son turda kullanılan nokta sayısı).
+fn centerline(skin: &[V3], p: V3, guess: V3, len: f64, r: f64) -> (V3, usize) {
+    let mut g = norm(guess);
+    let mut used = 0;
+    for _ in 0..6 {
+        let slabs = (len / 0.01).ceil() as usize;
+        let mut acc = vec![([0.0; 3], 0usize); slabs];
+        for q in skin {
+            let d = sub(*q, p);
+            let t = dot(d, g);
+            if t < 0.02 || t >= len {
+                continue;
+            }
+            let perp = sub(d, mul(g, t));
+            if dot(perp, perp) > r * r {
+                continue;
+            }
+            let k = ((t / 0.01) as usize).min(slabs - 1);
+            acc[k].0 = add(acc[k].0, *q);
+            acc[k].1 += 1;
+        }
+        let mut dir = [0.0; 3];
+        used = 0;
+        for (sum, n) in &acc {
+            if *n < 5 {
+                continue;
+            }
+            used += n;
+            let c = mul(*sum, 1.0 / *n as f64);
+            let d = sub(c, p);
+            let w = dot(d, d).sqrt();
+            dir = add(dir, mul(norm(d), w));
+        }
+        if used == 0 {
+            break;
+        }
+        g = norm(dir);
+    }
+    (g, used)
+}
+
+pub struct ArmFit {
+    pub upper: Similarity,
+    pub forearm: Similarity,
+    pub hand: Similarity,
+    pub report: String,
+}
+
+/// `base`: kemiklerin önce uygulanan dönüşümü (göğüs kafesi). `left`: kişinin solu (+X).
+pub fn fit(
+    upper: &[&ObjPart],
+    fore: &[&ObjPart],
+    hand: &[&ObjPart],
+    skin: &ObjPart,
+    base: Similarity,
+    left: bool,
+) -> Result<ArmFit> {
+    let tf = |ps: &[&ObjPart]| -> Vec<V3> {
+        sample(ps, 40_000)
+            .into_iter()
+            .map(|q| base.apply(q))
+            .collect()
+    };
+    let (u, f, h) = (tf(upper), tf(fore), tf(hand));
+    let (cu, au) = pca(&u);
+    let (cf, af) = pca(&f);
+    let (ch, ah) = pca(&h);
+    // Eksenler distale doğru.
+    let orient = |a: V3, toward: V3| {
+        if dot(a, toward) < 0.0 {
+            mul(a, -1.0)
+        } else {
+            a
+        }
+    };
+    let au = orient(au[0], sub(cf, cu));
+    let af = orient(af[0], sub(ch, cf));
+    let ah0 = orient(ah[0], sub(ch, cf));
+    let span = |pts: &[V3], c: V3, a: V3| {
+        pts.iter()
+            .map(|q| dot(sub(*q, c), a))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+                (lo.min(t), hi.max(t))
+            })
+    };
+    let (u0, u1) = span(&u, cu, au);
+    let (f0, f1) = span(&f, cf, af);
+    let (h0, h1) = span(&h, ch, ah0);
+    // Omuz eklemi: humerus başının merkezi (tepeden ~2 cm içeride).
+    let s = add(cu, mul(au, u0 + 0.022));
+    let e = mid(add(cu, mul(au, u1)), add(cf, mul(af, f0)));
+    let w = mid(add(cf, mul(af, f1)), add(ch, mul(ah0, h0)));
+
+    let skin_pts: Vec<V3> = sample(&[skin], 400_000)
+        .into_iter()
+        .filter(|q| if left { q[0] > 0.0 } else { q[0] < 0.0 })
+        .collect();
+    ensure!(!skin_pts.is_empty(), "derinin bu tarafı boş");
+    // Elin ucu: bu taraftaki en dış deri noktası (HRA'da kollar yana açık, parmaklar en dışta).
+    let tip = *skin_pts
+        .iter()
+        .max_by(|a, b| a[0].abs().total_cmp(&b[0].abs()))
+        .unwrap();
+
+    // 1. Üst kol
+    let lu = dot(sub(e, s), sub(e, s)).sqrt();
+    let (gu, nu) = centerline(&skin_pts, s, sub(tip, s), lu, 0.065);
+    let r1 = rot_between(au, gu);
+    let t_upper = about(s, r1).compose(&base);
+    // 2. Ön kol (dirsek, humerusla birlikte taşınmış haliyle)
+    let e1 = about(s, r1).apply(e);
+    let af1 = mat_vec(&r1, af);
+    let lf = dot(sub(w, e), sub(w, e)).sqrt();
+    let (gf, nf) = centerline(&skin_pts, e1, sub(tip, e1), lf, 0.05);
+    let r2 = rot_between(af1, gf);
+    let chain_f = about(e1, r2).compose(&about(s, r1));
+    let t_fore = chain_f.compose(&base);
+    // 3. El
+    let w2 = chain_f.apply(w);
+    let ah2 = norm(mat_vec(&chain_f.rot, ah0));
+    let lh = h1 - h0;
+    let (gh, nh) = centerline(&skin_pts, w2, sub(tip, w2), lh, 0.06);
+    let r3 = rot_between(ah2, gh);
+    // Avuç yönü: el kemiklerinin ve elin derisinin en küçük ana ekseni (düzlem normali).
+    let chain_h = about(w2, r3).compose(&chain_f);
+    let hb: Vec<V3> = sample(hand, 20_000)
+        .into_iter()
+        .map(|q| chain_h.apply(base.apply(q)))
+        .collect();
+    let nb = pca(&hb).1[2];
+    let hs: Vec<V3> = skin_pts
+        .iter()
+        .copied()
+        .filter(|q| {
+            let d = sub(*q, w2);
+            let t = dot(d, gh);
+            let perp = sub(d, mul(gh, t));
+            (0.0..=lh).contains(&t) && dot(perp, perp) < 0.07 * 0.07
+        })
+        .collect();
+    let mut twist = 0.0;
+    if hs.len() > 50 {
+        let ns = pca(&hs).1[2];
+        let proj = |n: V3| norm(sub(n, mul(gh, dot(n, gh))));
+        let (pb, mut ps) = (proj(nb), proj(ns));
+        if dot(pb, ps) < 0.0 {
+            ps = mul(ps, -1.0); // normalin işareti belirsiz: en küçük dönmeyi seç
+        }
+        twist = dot(cross(pb, ps), gh).atan2(dot(pb, ps));
+    }
+    let r4 = rot_axis(gh, twist);
+    let t_hand = about(w2, r4).compose(&chain_h).compose(&base);
+
+    let deg = |r: &[[f64; 3]; 3]| {
+        (((r[0][0] + r[1][1] + r[2][2]) - 1.0) / 2.0)
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees()
+    };
+    let report = format!(
+        "omuz {:.0}°, dirsek {:.0}°, bilek {:.0}°, avuç {:.0}° (deri noktası: üst kol {nu}, ön kol {nf}, el {nh})",
+        deg(&r1),
+        deg(&r2),
+        deg(&r3),
+        twist.to_degrees()
+    );
+    Ok(ArmFit {
+        upper: t_upper,
+        forearm: t_fore,
+        hand: t_hand,
+        report,
+    })
+}
+
+/// Dirsek boşluğunu erkek kemiğinden doldurma (kullanıcı kararı 7 Ara 2026, seçenek b).
+/// BoneHub'da distal humerus ve proksimal radius/ulna yok (kaynak BT'nin görüş alanı dışında).
+///
+/// Erkek kemiği (tam) kadının kısmi kemiğine katı ICP ile oturtulur (kırpma yüksek: erkekte fazla parça
+/// var); sonra erkek üçgenlerinden kadın kemiğinin bittiği uçtan öteye düşen ve kadın yüzeyine 3 mm'den
+/// uzak olanlar alınır. `distal`: eksik uç distal mi (humerus) yoksa proksimal mi (radius, ulna).
+/// Dönen: eksik ucu temsil eden parça (yaklaşık) ve rapor satırı.
+pub fn fill_gap(male: &ObjPart, female: &ObjPart, distal: bool) -> (ObjPart, String) {
+    use crate::icp::{icp_from, Grid, IcpOptions};
+    let m = sample(&[male], 30_000);
+    let fpts = sample(&[female], 200_000);
+    // Eksenler aşağı (proksimal -> distal: kollar sarkık ya da yana açık, distal daha aşağıda).
+    let down = |a: V3| if a[1] > 0.0 { mul(a, -1.0) } else { a };
+    let (cm, am) = pca(&m);
+    let (cf, af) = pca(&fpts);
+    let (am, af) = (down(am[0]), down(af[0]));
+    // Başlangıç: eksenleri çakıştır, kadının dolu ucunu hizala (merkezler eksik uç yüzünden kayık).
+    let span = |pts: &[V3], c: V3, a: V3| {
+        pts.iter()
+            .map(|q| dot(sub(*q, c), a))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+                (lo.min(t), hi.max(t))
+            })
+    };
+    let (m0, m1) = span(&m, cm, am);
+    let (f0, f1) = span(&fpts, cf, af);
+    let r = rot_between(am, af);
+    // Dolu uç: humerusta proksimal (baş), radius/ulna'da distal.
+    let (m_end, f_end) = if distal {
+        (add(cm, mul(am, m0)), add(cf, mul(af, f0)))
+    } else {
+        (add(cm, mul(am, m1)), add(cf, mul(af, f1)))
+    };
+    let mut init = about(m_end, r);
+    init.trans = add(init.trans, sub(f_end, m_end));
+    let fit = icp_from(
+        &m,
+        fpts.clone(),
+        IcpOptions {
+            iterations: 200,
+            trim: 0.35,
+            with_scale: false, // kısmi kemikte ölçek çöküyor (radius 0,77-0,91); ötekilerde ~1,00 çıktı
+            max_dist: 0.04,
+            cell: 0.004,
+        },
+        init,
+    );
+    let t = fit.transform;
+    let grid = Grid::new(fpts, 0.004);
+    // Kadın kemiğinin eksik uç tarafındaki son noktası (eksen boyunca).
+    let edge = if distal { f1 } else { f0 };
+    let pos: Vec<V3> = male
+        .positions
+        .iter()
+        .map(|p| t.apply(p.map(f64::from)))
+        .collect();
+    let keep_v: Vec<bool> = pos
+        .iter()
+        .map(|p| {
+            let along = dot(sub(*p, cf), af);
+            let beyond = if distal {
+                along > edge - 0.005
+            } else {
+                along < edge + 0.005
+            };
+            beyond && grid.nearest(*p, 0.003).is_none()
+        })
+        .collect();
+    let mut out = ObjPart::default();
+    let mut remap = vec![u32::MAX; pos.len()];
+    for tri in male.indices.as_chunks::<3>().0 {
+        if !tri.iter().all(|&i| keep_v[i as usize]) {
+            continue;
+        }
+        for &i in tri {
+            if remap[i as usize] == u32::MAX {
+                remap[i as usize] = out.positions.len() as u32;
+                out.positions.push(pos[i as usize].map(|x| x as f32));
+            }
+            out.indices.push(remap[i as usize]);
+        }
+    }
+    let report = format!(
+        "kadın {:.0} mm / erkek {:.0} mm boy, rms {:.2} mm, {} üçgen",
+        (f1 - f0) * 1000.0,
+        (m1 - m0) * 1000.0,
+        fit.rms * 1000.0,
+        out.triangles()
+    );
+    (out, report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotation_between_vectors() {
+        let r = rot_between([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let v = mat_vec(&r, [1.0, 0.0, 0.0]);
+        assert!((v[1] - 1.0).abs() < 1e-12 && v[0].abs() < 1e-12);
+    }
+
+    #[test]
+    fn pca_finds_long_axis() {
+        let pts: Vec<V3> = (0..100)
+            .map(|i| [i as f64 * 0.01, (i % 3) as f64 * 0.001, 0.0])
+            .collect();
+        let (_, ax) = pca(&pts);
+        assert!(ax[0][0].abs() > 0.99);
+    }
+
+    /// Eğik silindir yüzeyinden eksen bulunur.
+    #[test]
+    fn centerline_of_cylinder() {
+        let axis = norm([1.0, -2.0, 0.3]);
+        let u = norm(cross(axis, [0.0, 0.0, 1.0]));
+        let v = cross(axis, u);
+        let mut pts = Vec::new();
+        for i in 0..200 {
+            for k in 0..24 {
+                let a = k as f64 / 24.0 * std::f64::consts::TAU;
+                let t = i as f64 * 0.002;
+                pts.push(add(
+                    mul(axis, t),
+                    add(mul(u, 0.04 * a.cos()), mul(v, 0.04 * a.sin())),
+                ));
+            }
+        }
+        let (g, n) = centerline(&pts, [0.0; 3], add(axis, [0.3, 0.0, 0.0]), 0.35, 0.06);
+        assert!(n > 0 && dot(g, axis) > 0.999, "{g:?}");
+    }
+}

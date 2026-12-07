@@ -456,6 +456,17 @@ fn side_panel(
                     if missing {
                         ui.small("(bu dilde çeviri yok, İngilizce gösteriliyor)");
                     }
+                    // `MALE:` anahtarı: kadın bedeninde eksik olan yapı erkek modelden uyarlandı.
+                    if fma.starts_with("MALE:") {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(230, 180, 80),
+                            if tr {
+                                "yaklaşık: erkek modelden uyarlandı"
+                            } else {
+                                "approximate: adapted from the male model"
+                            },
+                        );
+                    }
                     if let Some(p) = parts.0.get(&fma) {
                         if let Some(s) = System::from_stem(&p.system) {
                             ui.label(format!("sistem: {}", system_label(s, lang_now)));

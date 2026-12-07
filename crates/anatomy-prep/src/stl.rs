@@ -18,6 +18,14 @@ pub fn ras_mm_to_gltf(p: [f32; 3]) -> [f32; 3] {
     [-p[0] / 1000.0, p[2] / 1000.0, p[1] / 1000.0]
 }
 
+/// RAS'a göre okunmuş parçayı LPS'e göre okunmuş hale çevirir (RAS = LPS'in x ve y'si ters).
+/// glTF'de: RAS okuması (-x, z, y), LPS okuması (x, z, -y) -> x ve z'nin işareti değişir.
+pub fn reinterpret_as_lps(part: &mut ObjPart) {
+    for p in &mut part.positions {
+        *p = [-p[0], p[1], -p[2]];
+    }
+}
+
 /// STL'yi okur (binary ya da ASCII); konumlar `ras_mm_to_gltf` ile çevrilir. Köşeler henüz
 /// birleştirilmemiştir. Ayrım içerikten: boyu binary formülüne uyan binary'dir (binary başlığı da
 /// "solid" ile başlayabildiği için yalnız ilk kelimeye bakılmaz).

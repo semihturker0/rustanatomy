@@ -38,7 +38,8 @@ sensory (göz), endocrine, integumentary (deri), other.
 kadın seti, `models/female/<sistem>.glb`; aynı 12 sistem adı, kadında kas yok). Koordinatları ortak değil,
 panelde "Beden" seçimiyle tek başına gösterilir; her bedenin katman durumu ayrı tutulur. parts.json `body`
 alanı yalnız kadında yazılır. Kadın dosyası -> sistem eşlemesi `anatomy-prep/src/main.rs` `HRA_FEMALE`.
-HRA anahtarları `HRA:<düğüm adı>` (FMA değil; kaynakta kimlik tekil değil). VHF bacak anahtarları
+HRA anahtarları `HRA:<düğüm adı>` (FMA değil; kaynakta kimlik tekil değil). BoneHub kemikleri `BH:<DOSYA_ADI>`; erkek modelden uyarlanan (yaklaşık) parçalar `MALE:<ad>` ve
+parts.json'da `approx: true`. VHF bacak anahtarları
 `VHF:<Taraf>_<Doku>_<Ad>` (ör. `VHF:Left_Muscle_GluteusMaximus`); kadın bedenine segment başına katı ICP ile
 yerleşir (`anatomy-prep/src/vhf.rs`). HRA kadın çerçevesi: metre, Y yukarı,
 +Z ön, orijin pelviste; iki dosyadaki düğüm dönüşümü (omentum, epiploik ek) okurken uygulanır.
