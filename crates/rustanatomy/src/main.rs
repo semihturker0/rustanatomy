@@ -65,6 +65,22 @@ fn asset_plugin() -> AssetPlugin {
     }
 }
 
+/// Işık düzeni. WebGL2'de Bevy yalnız **1** yönlü ışık çiziyor (tarayıcı günlüğü: "The amount of
+/// directional lights of 3 is exceeding the supported limit of 1"; 7 Ara 2026). Masaüstünde üç noktalı ışık;
+/// web'de tek ana ışık biraz daha önden, eksik dolgu/arka ışığı daha güçlü ortam ışığı karşılar.
+#[cfg(not(target_arch = "wasm32"))]
+const AMBIENT: f32 = 220.0;
+#[cfg(target_arch = "wasm32")]
+const AMBIENT: f32 = 700.0;
+#[cfg(not(target_arch = "wasm32"))]
+const KEY_LUX: f32 = 7000.0;
+#[cfg(target_arch = "wasm32")]
+const KEY_LUX: f32 = 9000.0;
+#[cfg(not(target_arch = "wasm32"))]
+const KEY_DIR: Vec3 = Vec3::new(-0.55, -0.6, -0.6);
+#[cfg(target_arch = "wasm32")]
+const KEY_DIR: Vec3 = Vec3::new(-0.4, -0.45, -0.8);
+
 /// Pencereli uygulama ile ekran görüntüsü modunun ortak parçaları.
 fn add_common(app: &mut App) {
     app.add_plugins((OrbitCameraPlugin, DataPlugin, SelectionPlugin, LayersPlugin))
@@ -72,7 +88,7 @@ fn add_common(app: &mut App) {
         .insert_resource(ClearColor(Color::srgb(0.12, 0.13, 0.15)))
         // Ortam ışığı modelin karanlık kalmaması için yeterli; hacmi yönlü ışıklar verir.
         .insert_resource(GlobalAmbientLight {
-            brightness: 220.0,
+            brightness: AMBIENT,
             ..default()
         })
         .insert_resource(Shadows(false))
@@ -149,7 +165,7 @@ fn spawn_camera(commands: &mut Commands, target: Option<bevy::camera::RenderTarg
         cam.spawn((
             KeyLight,
             DirectionalLight {
-                illuminance: 7000.0,
+                illuminance: KEY_LUX,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -162,8 +178,12 @@ fn spawn_camera(commands: &mut Commands, target: Option<bevy::camera::RenderTarg
             }
             .build(),
             // Sağ üstten ~45°: önden gelen ışık hacmi yok eder, yandan gelen girinti ve çıkıntıyı gösterir.
-            Transform::default().looking_to(Vec3::new(-0.55, -0.6, -0.6), Vec3::Y),
+            Transform::default().looking_to(KEY_DIR, Vec3::Y),
         ));
+        // WebGL2 tek yönlü ışık destekliyor: dolgu ve arka ışık yalnız masaüstünde.
+        if cfg!(target_arch = "wasm32") {
+            return;
+        }
         cam.spawn((
             DirectionalLight {
                 illuminance: 2200.0,

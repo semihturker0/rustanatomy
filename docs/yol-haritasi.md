@@ -38,6 +38,8 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
 - [ ] Türkçe / Japonca terim tabloları (kaynak kararı bekliyor)
 - [x] kadın üreme organları, ayrı beden (HRA v1.2: uterus, ovaryum, fallop tüpü, pelvis; `hra.rs`;
   "Beden: Erkek / Kadın üreme"; tarayıcıda denenmedi)
+- [x] web ışığı: WebGL2'de Bevy yalnız 1 yönlü ışık çiziyor (tarayıcı günlüğü); web'de tek ana ışık + güçlü ortam
+  ışığı, masaüstünde üç noktalı. AO gücü 0,35. Başsız Chrome ile tarayıcıda doğrulandı (7 Ara 2026).
 - [x] görüntü: renkler sRGB->doğrusal düzeltildi, açılı üç noktalı ışık, sistem başına 5 ton, sisteme göre
   pürüzlülük, "Deri saydam" düğmesi; ekran görüntüsüyle (lavapipe) doğrulandı. Gölge çalışmıyor, panelden kalktı.
 - [x] "Diğer" 63 -> 20 kavram (tendon/fasya kasa, gırtlak zarları solunuma, bağlar iskelete)
@@ -111,3 +113,8 @@ Açık lisanslı tam kadın iskelet + kas seti yok (araştırma: docs/veri-kayna
 - **Ayak parmakları** deriden hafif taşıyor (BoneHub ayakları da BT'deki aşağı bükülü duruşta).
 - **"Fit" (temsili) deri seçeneği** (kullanıcı isteği 7 Ara 2026): gerçek deri varsayılan kalır; kaslar bitince
   kas katmanının üstüne sarılmış ince bir dış yüzey, panelde "temsili" işaretli. Karar bekliyor.
+- **Parmaklar:** her parmak metakarp başında deri içine döndürülüyor; işaret parmakları (%53-66) ve sol orta parmak
+  (%56) hâlâ deri dışında (BT'de kıvrık, HRA derisinde açık; tek eklemli dönme yetmiyor, falanks başına gerekir).
+- **Üst kol** %11-14 deri dışı (obez kolda omuz/koltuk altı).
+- **Kafatası** artık HRA üst dişleri + beyin kabuğuna (rms 2,0 mm), mandibula alt dişlere (1,6 mm); beynin bir kısmı
+  kafatası iç yüzeyine ~1 cm uzak (beyin sapı olabilir, doğrulanmadı).

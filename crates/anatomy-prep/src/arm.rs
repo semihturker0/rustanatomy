@@ -167,6 +167,141 @@ fn centerline(skin: &[V3], p: V3, guess: V3, len: f64, r: f64) -> (V3, usize) {
     (g, used)
 }
 
+/// Deri "içerisi" ölçüsü: en yakın deri köşesi ve onun (dışa bakan) normali.
+/// `depth(p)` > 0: deri içinde, o kadar metre derinde; < 0: dışarıda.
+pub struct SkinField {
+    grid: crate::icp::Grid,
+    normals: Vec<V3>,
+}
+
+impl SkinField {
+    pub fn new(skin: &ObjPart) -> SkinField {
+        let (pos, idx) = crate::simplify::weld(&skin.positions, &skin.indices);
+        let mut normals: Vec<V3> = crate::simplify::normals(&pos, &idx)
+            .into_iter()
+            .map(|n| n.map(f64::from))
+            .collect();
+        let pts: Vec<V3> = pos.iter().map(|p| p.map(f64::from)).collect();
+        // Normaller dışa mı? Ortalama (p - merkez)·n > 0 olmalı; değilse çevir.
+        let c = pts
+            .iter()
+            .fold([0.0; 3], |s, p| add(s, mul(*p, 1.0 / pts.len() as f64)));
+        let out: f64 = pts
+            .iter()
+            .zip(&normals)
+            .map(|(p, n)| dot(sub(*p, c), *n))
+            .sum();
+        if out < 0.0 {
+            for n in &mut normals {
+                *n = mul(*n, -1.0);
+            }
+        }
+        SkinField {
+            grid: crate::icp::Grid::new(pts, 0.01),
+            normals,
+        }
+    }
+
+    pub fn depth(&self, p: V3) -> f64 {
+        match self.grid.nearest_index(p, 0.3) {
+            Some((i, _)) => -dot(sub(p, self.grid_point(i)), self.normals[i]),
+            None => -0.3,
+        }
+    }
+
+    fn grid_point(&self, i: usize) -> V3 {
+        self.grid.point(i)
+    }
+
+    /// Ceza: `margin`'den sığ (ya da dışarıda) her nokta için (margin - derinlik)².
+    pub fn cost(&self, pts: &[V3], margin: f64) -> f64 {
+        pts.iter()
+            .map(|p| (margin - self.depth(*p)).max(0.0).powi(2))
+            .sum::<f64>()
+            / pts.len().max(1) as f64
+    }
+
+    /// Dışarıda kalan nokta oranı.
+    pub fn outside(&self, pts: &[V3]) -> f64 {
+        pts.iter().filter(|p| self.depth(**p) < 0.0).count() as f64 / pts.len().max(1) as f64
+    }
+}
+
+/// `pivot` etrafında, `axes` eksenleri etrafındaki küçük dönmelerle (açı ızgarası, sonra incelt)
+/// `pts`'in deri cezasını en aza indiren dönmeyi bulur. Dönen: (dönme, maliyet önce, sonra).
+pub fn optimize_rotation(
+    skin: &SkinField,
+    pts: &[V3],
+    pivot: V3,
+    axes: &[V3],
+    range_deg: f64,
+    margin: f64,
+) -> ([[f64; 3]; 3], f64, f64) {
+    let rotate = |angles: &[f64]| -> [[f64; 3]; 3] {
+        let mut r = Similarity::IDENTITY.rot;
+        for (a, ang) in axes.iter().zip(angles) {
+            let ra = rot_axis(*a, ang.to_radians());
+            let mut m = [[0.0; 3]; 3];
+            for i in 0..3 {
+                for j in 0..3 {
+                    m[i][j] = (0..3).map(|k| ra[i][k] * r[k][j]).sum();
+                }
+            }
+            r = m;
+        }
+        r
+    };
+    let eval = |angles: &[f64]| -> f64 {
+        let r = rotate(angles);
+        let moved: Vec<V3> = pts
+            .iter()
+            .map(|p| add(pivot, mat_vec(&r, sub(*p, pivot))))
+            .collect();
+        skin.cost(&moved, margin)
+    };
+    let n = axes.len();
+    let before = eval(&vec![0.0; n]);
+    let mut best = vec![0.0; n];
+    let mut best_cost = before;
+    // Koordinat iniş: adım küçülerek her eksende ileri/geri dene.
+    let mut step = range_deg / 4.0;
+    while step >= 0.5 {
+        let mut improved = true;
+        while improved {
+            improved = false;
+            for k in 0..n {
+                for dir in [-1.0, 1.0] {
+                    let mut cand = best.clone();
+                    cand[k] += dir * step;
+                    if cand[k].abs() > range_deg {
+                        continue;
+                    }
+                    let c = eval(&cand);
+                    if c < best_cost - 1e-12 {
+                        best_cost = c;
+                        best = cand;
+                        improved = true;
+                    }
+                }
+            }
+        }
+        step /= 2.0;
+    }
+    (rotate(&best), before, best_cost)
+}
+
+/// `v`ye dik iki birim eksen.
+pub fn perpendiculars(v: V3) -> [V3; 2] {
+    let v = norm(v);
+    let helper = if v[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let a = norm(cross(v, helper));
+    [a, cross(v, a)]
+}
+
 pub struct ArmFit {
     pub upper: Similarity,
     pub forearm: Similarity,
@@ -279,6 +414,61 @@ pub fn fit(
     let r4 = rot_axis(gh, twist);
     let t_hand = about(w2, r4).compose(&chain_h).compose(&base);
 
+    // 4. İncelt: deri ekseni yalnız başlangıç; her segment eklemi etrafında deri içinde kalacak şekilde döner
+    //    (obez kolda kemik derinin ortasında değil; yandan bakınca dirsek arkası ve avuç taşıyordu).
+    let field = SkinField::new(skin);
+    let pts_of = |ps: &[&ObjPart], t: &Similarity| -> Vec<V3> {
+        sample(ps, 3_000).into_iter().map(|q| t.apply(q)).collect()
+    };
+    let out_before = [
+        field.outside(&pts_of(upper, &t_upper)),
+        field.outside(&pts_of(fore, &t_fore)),
+        field.outside(&pts_of(hand, &t_hand)),
+    ];
+    let (ru, ..) = optimize_rotation(
+        &field,
+        &pts_of(upper, &t_upper),
+        s,
+        &perpendiculars(gu),
+        35.0,
+        0.008,
+    );
+    let adj_u = about(s, ru);
+    let (t_upper, t_fore, t_hand) = (
+        adj_u.compose(&t_upper),
+        adj_u.compose(&t_fore),
+        adj_u.compose(&t_hand),
+    );
+    let e1b = adj_u.apply(e1);
+    let gf_b = mat_vec(&ru, gf);
+    let (rf, ..) = optimize_rotation(
+        &field,
+        &pts_of(fore, &t_fore),
+        e1b,
+        &perpendiculars(gf_b),
+        45.0,
+        0.006,
+    );
+    let adj_f = about(e1b, rf);
+    let (t_fore, t_hand) = (adj_f.compose(&t_fore), adj_f.compose(&t_hand));
+    let w2b = adj_f.apply(adj_u.apply(w2));
+    let gh_b = mat_vec(&rf, mat_vec(&ru, gh));
+    let [p1, p2] = perpendiculars(gh_b);
+    let (rh, ..) = optimize_rotation(
+        &field,
+        &pts_of(hand, &t_hand),
+        w2b,
+        &[p1, p2, gh_b],
+        45.0,
+        0.004,
+    );
+    let t_hand = about(w2b, rh).compose(&t_hand);
+    let out_after = [
+        field.outside(&pts_of(upper, &t_upper)),
+        field.outside(&pts_of(fore, &t_fore)),
+        field.outside(&pts_of(hand, &t_hand)),
+    ];
+
     let deg = |r: &[[f64; 3]; 3]| {
         (((r[0][0] + r[1][1] + r[2][2]) - 1.0) / 2.0)
             .clamp(-1.0, 1.0)
@@ -286,11 +476,21 @@ pub fn fit(
             .to_degrees()
     };
     let report = format!(
-        "omuz {:.0}°, dirsek {:.0}°, bilek {:.0}°, avuç {:.0}° (deri noktası: üst kol {nu}, ön kol {nf}, el {nh})",
+        "deri ekseni: omuz {:.0}°, dirsek {:.0}°, bilek {:.0}°, avuç {:.0}° (deri noktası {nu}/{nf}/{nh}); \
+         inceltme: {:.0}°/{:.0}°/{:.0}°; deri dışı %: üst kol {:.0}->{:.0}, ön kol {:.0}->{:.0}, el {:.0}->{:.0}",
         deg(&r1),
         deg(&r2),
         deg(&r3),
-        twist.to_degrees()
+        twist.to_degrees(),
+        deg(&ru),
+        deg(&rf),
+        deg(&rh),
+        out_before[0] * 100.0,
+        out_after[0] * 100.0,
+        out_before[1] * 100.0,
+        out_after[1] * 100.0,
+        out_before[2] * 100.0,
+        out_after[2] * 100.0,
     );
     Ok(ArmFit {
         upper: t_upper,

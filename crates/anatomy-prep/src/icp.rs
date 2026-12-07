@@ -231,6 +231,11 @@ impl Grid {
         p.map(|x| (x / cell).floor() as i64)
     }
 
+    /// `new`'e verilen dizideki `i`. nokta.
+    pub fn point(&self, i: usize) -> V3 {
+        self.points[i]
+    }
+
     /// En yakın nokta ve uzaklığın karesi; `max_dist` içinde yoksa None.
     pub fn nearest(&self, p: V3, max_dist: f64) -> Option<(V3, f64)> {
         self.nearest_index(p, max_dist)

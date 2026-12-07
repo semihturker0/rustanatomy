@@ -456,6 +456,21 @@ fn add_bonehub<'m>(
             .iter()
             .filter_map(|n| n.part.as_ref().map(|p| (n.name.as_str(), p)))
             .collect();
+        let need = |k: &str| {
+            by_key
+                .get(k)
+                .copied()
+                .with_context(|| format!("HRA'da yok: {k}"))
+        };
+        let head = bonehub::HeadAnchors {
+            brain: by_key
+                .iter()
+                .filter(|(k, _)| k.starts_with("HRA:Allen_"))
+                .map(|(_, p)| *p)
+                .collect(),
+            upper_teeth: need("HRA:VH_F_set_of_upper_jaw_teeth")?,
+            lower_teeth: need("HRA:VH_F_set_of_lower_jaw_teeth")?,
+        };
         bonehub::place(
             bones,
             |k| by_key.get(k).copied(),
@@ -464,6 +479,7 @@ fn add_bonehub<'m>(
                     .get(format!("intervertebral disk of {level}").as_str())
                     .copied()
             },
+            head,
         )?
     };
     // Denetim: beyin (sinir sistemi, Y > 0,65 m) kafatasının içinde mi? Ortanca uzaklık iç yüzeye.

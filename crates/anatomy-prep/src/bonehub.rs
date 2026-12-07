@@ -190,10 +190,18 @@ pub fn display_name(name: &str) -> String {
 
 /// Kemiklerin HRA kadın bedenine yerleşimi (segment başına katı, kullanıcı kararı 7 Ara 2026).
 /// `hra(key)`: HRA parçası; `discs`: seviye adı ("axis", "sixth lumbar vertebra"...) -> HRA disk parçası.
+/// Baş çapaları (HRA): beyin parçaları, üst ve alt diş sıraları.
+pub struct HeadAnchors<'a> {
+    pub brain: Vec<&'a ObjPart>,
+    pub upper_teeth: &'a ObjPart,
+    pub lower_teeth: &'a ObjPart,
+}
+
 pub fn place<'a>(
     bones: Vec<Bone>,
     hra: impl Fn(&str) -> Option<&'a ObjPart>,
     disc: impl Fn(&str) -> Option<&'a ObjPart>,
+    head: HeadAnchors<'a>,
 ) -> Result<Vec<Placed>> {
     use crate::icp::{self, IcpOptions, Similarity};
     use crate::vhf::sample;
@@ -302,10 +310,84 @@ pub fn place<'a>(
         shank.insert(side, r.transform);
     }
 
+    // 4b. Ayaklar: HRA'da ayak kemiği yok; BT'de ayaklar aşağı bükülü, HRA derisinde düz basıyor.
+    //     Ayak bileği (talus merkezi) etrafında deri içinde kalacak şekilde döner (arm.rs).
+    let skin = need("HRA:VH_F_skin")?;
+    let field = crate::arm::SkinField::new(skin);
+    let mut foot: std::collections::BTreeMap<&str, Similarity> = Default::default();
+    for side in ["LEFT", "RIGHT"] {
+        let t = shank[side];
+        let parts: Vec<&ObjPart> = bones
+            .iter()
+            .filter(|b| b.region == format!("FOOT_{side}"))
+            .map(|b| &b.part)
+            .collect();
+        let pts: Vec<icp::V3> = sample(&parts, 4_000)
+            .into_iter()
+            .map(|q| t.apply(q))
+            .collect();
+        let talus: Vec<icp::V3> = sample(&[find(&format!("TALUS_{side}"))?], 2_000)
+            .into_iter()
+            .map(|q| t.apply(q))
+            .collect();
+        let pivot = talus.iter().fold([0.0; 3], |s, p| {
+            [0, 1, 2].map(|i| s[i] + p[i] / talus.len() as f64)
+        });
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let before = field.outside(&pts);
+        let (r, ..) = crate::arm::optimize_rotation(&field, &pts, pivot, &axes, 40.0, 0.004);
+        let adj = crate::arm::about(pivot, r);
+        let after = field.outside(&pts.iter().map(|p| adj.apply(*p)).collect::<Vec<_>>());
+        println!(
+            "bonehub ayak {side}: bilekte {:.0}° dönme, deri dışı % {:.0} -> {:.0}",
+            adj.angle_deg(),
+            before * 100.0,
+            after * 100.0
+        );
+        foot.insert(side, adj.compose(&t));
+    }
+
+    // 4c. Baş: C2 yetmiyor (beyin kafatasından, ağız çeneden taşıyordu). HRA üst dişleri ve beynin dış
+    //     kabuğu -> BoneHub kafatası (iç yüzey); mandibula alt dişlere. ICP HRA->BoneHub, sonra tersi.
+    let (skull_t, mand_t) = {
+        let brain_pts = sample(&head.brain, 60_000);
+        let c = brain_pts.iter().fold([0.0; 3], |s, p| {
+            [0, 1, 2].map(|i| s[i] + p[i] / brain_pts.len() as f64)
+        });
+        let r = |p: &icp::V3| (0..3).map(|i| (p[i] - c[i]).powi(2)).sum::<f64>();
+        let mut radii: Vec<f64> = brain_pts.iter().map(r).collect();
+        radii.sort_by(f64::total_cmp);
+        let cut = radii[radii.len() * 8 / 10];
+        let shell: Vec<icp::V3> = brain_pts.into_iter().filter(|p| r(p) >= cut).collect();
+        let mut src = sample(&[head.upper_teeth], 6_000);
+        src.extend(shell);
+        let s = icp::icp_from(
+            &src,
+            sample(&[find("SKULL_CRANIAL_MAXILLA")?], 200_000),
+            opts(0.3, 0.04),
+            c2.inverse(),
+        );
+        let skull = s.transform.inverse();
+        let m = icp::icp_from(
+            &sample(&[head.lower_teeth], 6_000),
+            sample(&[find("SKULL_MANDIBLE")?], 100_000),
+            opts(0.2, 0.03),
+            s.transform,
+        );
+        let mand = m.transform.inverse();
+        println!(
+            "bonehub baş: kafatası rms {:.2} mm (C2'ye göre {:.1}° fark), mandibula rms {:.2} mm (kafatasına göre {:.1}°)",
+            s.rms * 1000.0,
+            skull.compose(&c2.inverse()).angle_deg(),
+            m.rms * 1000.0,
+            mand.compose(&skull.inverse()).angle_deg()
+        );
+        (skull, mand)
+    };
+
     // 5. Kollar: HRA'da kol kemiği yok; BT'de kollar karın üstünde kıvrık, HRA derisinde yana açık.
     //    Omuz kemeri göğüsle (T2) gider; humerus / ön kol / el deri eksenlerine döndürülür (arm.rs).
     let thorax = t_of("VERTEBRA_T2").unwrap();
-    let skin = need("HRA:VH_F_skin")?;
     let mut arm_t: std::collections::BTreeMap<String, Similarity> = Default::default();
     for side in ["LEFT", "RIGHT"] {
         let get = |n: &str| find(&format!("{n}_{side}"));
@@ -330,6 +412,44 @@ pub fn place<'a>(
         for b in bones.iter().filter(|b| b.region == format!("HAND_{side}")) {
             arm_t.insert(b.name.clone(), fit.hand);
         }
+        // Parmaklar: BT'de kıvrık, HRA derisinde açık; katı el dönmesi bunu çözemez (el %37 deri dışı).
+        // Her parmağın falanksları kendi metakarp başı (bilekten en uzak ucu) etrafında deri içine döner.
+        let wrist: Vec<icp::V3> = ["CAPITATE", "LUNATE", "SCAPHOID"]
+            .iter()
+            .filter_map(|n| find(&format!("{n}_{side}")).ok())
+            .flat_map(|p| sample(&[p], 500))
+            .map(|q| fit.hand.apply(q))
+            .collect();
+        let wc = wrist.iter().fold([0.0; 3], |s, p| {
+            [0, 1, 2].map(|i| s[i] + p[i] / wrist.len() as f64)
+        });
+        let mut moved = Vec::new();
+        for k in 1..=5 {
+            let mc: Vec<icp::V3> = sample(&[find(&format!("METACARPAL_{k}_{side}"))?], 3_000)
+                .into_iter()
+                .map(|q| fit.hand.apply(q))
+                .collect();
+            let d2 = |p: &icp::V3| (0..3).map(|i| (p[i] - wc[i]).powi(2)).sum::<f64>();
+            let head = *mc.iter().max_by(|a, b| d2(a).total_cmp(&d2(b))).unwrap();
+            let name = format!("PHALANGE_HAND_{k}_{side}");
+            let pts: Vec<icp::V3> = sample(&[find(&name)?], 2_000)
+                .into_iter()
+                .map(|q| fit.hand.apply(q))
+                .collect();
+            let before = field.outside(&pts);
+            let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let (r, ..) = crate::arm::optimize_rotation(&field, &pts, head, &axes, 70.0, 0.002);
+            let adj = crate::arm::about(head, r);
+            let after = field.outside(&pts.iter().map(|p| adj.apply(*p)).collect::<Vec<_>>());
+            moved.push(format!(
+                "{k}: {:.0}° %{:.0}->{:.0}",
+                adj.angle_deg(),
+                before * 100.0,
+                after * 100.0
+            ));
+            arm_t.insert(name, adj.compose(&fit.hand));
+        }
+        println!("bonehub parmaklar {side}: {}", moved.join(", "));
     }
 
     // 6. Yerleştir.
@@ -345,15 +465,19 @@ pub fn place<'a>(
         };
         let t = if let Some(t) = t_of(&b.name) {
             t
-        } else if b.name == "VERTEBRA_C1" || b.region == "SKULL" {
+        } else if b.name == "VERTEBRA_C1" {
             c2
+        } else if b.name == "SKULL_MANDIBLE" {
+            mand_t
+        } else if b.region == "SKULL" {
+            skull_t
         } else if let Some(k) = b.name.strip_prefix("RIB_") {
             let level = k.split('_').next().unwrap_or("0");
             t_of(&format!("VERTEBRA_T{level}")).with_context(|| format!("{}: omur yok", b.name))?
         } else if b.name == "STERNUM" {
             st.transform
         } else if b.region.starts_with("FOOT_") {
-            shank[side]
+            foot[side]
         } else if let Some(t) = arm_t.get(&b.name) {
             *t
         } else if b.region.starts_with("UPPER_EXTREMITY_") {
