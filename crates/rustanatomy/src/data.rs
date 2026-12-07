@@ -3,7 +3,7 @@
 //! Bevy varlık sistemiyle yüklenir: masaüstünde dosyadan, web'de HTTP'den aynı kodla.
 
 use anatomy_core::search::SearchIndex;
-use anatomy_core::{FmaId, Lang, Term, TermTable};
+use anatomy_core::{Body, FmaId, Lang, Term, TermTable};
 use bevy::asset::{io::Reader, AssetLoader, LoadContext};
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -14,12 +14,21 @@ use std::collections::HashMap;
 pub struct PartInfo {
     pub fma: String,
     pub system: String,
+    /// "male" ya da "female"; erkekte yazılmaz.
+    #[serde(default)]
+    pub body: String,
     pub parent: Option<String>,
     /// OBJ dosya kimlikleri (glb'de bu kavramın primitive'leri).
     pub files: Vec<String>,
     /// Sınır kutusu, glTF koordinatlarında (metre).
     pub min: [f32; 3],
     pub max: [f32; 3],
+}
+
+impl PartInfo {
+    pub fn body(&self) -> Body {
+        Body::from_code(&self.body).unwrap_or_default()
+    }
 }
 
 #[derive(Deserialize)]

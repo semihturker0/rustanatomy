@@ -124,3 +124,18 @@ Açık lisanslı (yeniden dağıtılabilir) tam kadın iskelet + kas seti buluna
 - Engelli: ICRP 145 kadın fantomu (telif izni gerekir; kaslar 4 bloğa birleşik), IT'IS "Ella"
   (tescilli), XCAT (lisanslı), Visible Korean kadın (lisans belirtilmemiş), ticari heykel modeller.
 - Emsal: github.com/slorksmo/Human-Atlas (CC BY) aynı kurguyu yapmış (HRA + Andreassen + BP3D kemikleri).
+
+### 3.3 HRA güncel kadın seti: dosyalara bakılarak doğrulananlar (7 Ara 2026)
+
+`data/raw/hra-female`, 44 GLB (plasenta bilerek yok), `scripts/fetch-data.sh` ile. Okuyucu: `anatomy-prep/src/hra.rs`.
+- Hepsi ortak beden çerçevesinde: metre, Y yukarı, +Z ön, orijin pelviste (deri Y -0,79..0,87 m).
+  v1.2'deki "organ başına yerel koordinat" gözlemi bu sette geçerli değil.
+- Toplam ~7,4 milyon üçgen; ağır dosyalar: ağız 1,6 M, beyin 656 bin, diskler 605 bin, sağ meme bezi 585 bin,
+  her göz 347 bin. Sadeleştirme sistem başına 500 bin bütçeye indirir; hepsi < 25 MB.
+- Düğüm dönüşümü yalnız omentum ve epiploik ek dosyalarında (öteleme + ölçek 1,43). Uygulanınca omentum
+  ince bağırsağın önüne oturur, uygulanmazsa karaciğer arkasında kalır: **uygulanır**.
+- Aynı düğüm iki dosyada: `VH_F_renal_pelvis_L/R` hem renal-pelvis hem ureter dosyasında, mesh birebir aynı
+  (tek kopya tutulur; farklı olsaydı okuma durur). Grup düğümleri de yinelenir (`VH_F_urinary_system` vb.).
+- Pelvis kompakt ve süngerimsi kemik katmanlarını ayrı mesh olarak içerir; ikisi de tutulur (iç katman
+  Gizle / X-ray ile görülür).
+- Tek BIN tampon, u16/u32 indeks, yalnız üçgen; 1040 düğüm, 873 mesh.

@@ -18,7 +18,7 @@ mod obj;
 mod simplify;
 mod systems;
 
-use anatomy_core::{Lang, System};
+use anatomy_core::{Body, Lang, System};
 use anyhow::{bail, Context, Result};
 use bp3d::{read_tsv, Bp3d};
 use obj::ObjPart;
@@ -258,60 +258,69 @@ fn main() -> Result<()> {
         let (bytes, stats) = glb::build(&nodes, &materials(*sys), BP3D_COPYRIGHT)?;
         let path = models.join(format!("{}.glb", sys.file_stem()));
         fs::write(&path, bytes).with_context(|| format!("yazılamadı: {}", path.display()))?;
-        table.push((*sys, stats));
+        table.push((sys.file_stem().to_owned(), before[sys], stats));
     }
 
-    // 4b: Human Reference Atlas kadın organları (ayrı beden, ayrı glb)
+    // 4b: kadın beden (Human Reference Atlas kadın seti): sistem başına models/female/<sistem>.glb
     let mut parts_json = parts_json(&data, &groups);
     let mut extra_names: Vec<(String, String)> = Vec::new();
-    let hra_dir = raw_root.join("hra");
+    let hra_dir = raw_root.join("hra-female");
     if hra_dir.exists() {
-        let sys = System::FemaleReproductive;
-        let mut nodes = Vec::new();
-        for f in HRA_FILES {
-            nodes.extend(hra::read(&hra_dir.join(f))?);
-        }
-        let mut hra_parts: Vec<ObjPart> = nodes.iter_mut().filter_map(|n| n.part.take()).collect();
-        before.insert(sys, hra_parts.iter().map(|p| p.triangles()).sum());
-        reduce_system(&mut hra_parts.iter_mut().collect::<Vec<_>>(), TRI_BUDGET);
-
+        let female_models = models.join("female");
+        fs::create_dir_all(&female_models)
+            .with_context(|| format!("oluşturulamadı: {}", female_models.display()))?;
+        let (nodes, systems_of) = read_hra_female(&hra_dir)?;
         let info: BTreeMap<&str, &hra::HraNode> =
             nodes.iter().map(|n| (n.key.as_str(), n)).collect();
-        let glb_nodes: Vec<glb::Node> = hra_parts
-            .iter()
-            .map(|p| {
-                let key = p.concept.as_deref().unwrap_or(&p.file_id);
-                let bone = info.get(key).is_some_and(|n| n.root == HRA_BONE_ROOT);
-                glb::Node {
-                    fma: key,
-                    parts: vec![p],
-                    material: shade(key) + if bone { SHADES } else { 0 },
-                }
-            })
-            .collect();
-        let mats: Vec<_> = materials(sys)
-            .into_iter()
-            .chain(materials(System::Skeletal))
-            .collect();
-        let (bytes, stats) = glb::build(&glb_nodes, &mats, HRA_COPYRIGHT)?;
-        let path = models.join(format!("{}.glb", sys.file_stem()));
-        fs::write(&path, bytes).with_context(|| format!("yazılamadı: {}", path.display()))?;
-        table.push((sys, stats));
 
-        for p in &hra_parts {
-            let key = p.concept.clone().unwrap_or_else(|| p.file_id.clone());
-            let (min, max) = p.bounds();
-            let n = info[key.as_str()];
-            parts_json.push(PartJson {
-                fma: key.clone(),
-                name: Some(n.name.clone()),
-                system: sys,
-                parent: n.parent.clone(),
-                files: vec![p.file_id.clone()],
-                min,
-                max,
-                ontology: n.ontology.clone(),
-            });
+        let mut by_system: BTreeMap<System, Vec<ObjPart>> = BTreeMap::new();
+        for n in &nodes {
+            if let Some(p) = &n.part {
+                by_system
+                    .entry(systems_of[&n.key])
+                    .or_default()
+                    .push(p.clone());
+            }
+        }
+        for (sys, ps) in &mut by_system {
+            let tris_before = ps.iter().map(|p| p.triangles()).sum();
+            let (t, _) = reduce_system(&mut ps.iter_mut().collect::<Vec<_>>(), TRI_BUDGET);
+            if t > 0.0 {
+                println!(
+                    "female/{}: hata eşiği {:.3} mm",
+                    sys.file_stem(),
+                    t * 1000.0
+                );
+            }
+            let glb_nodes: Vec<glb::Node> = ps
+                .iter()
+                .map(|p| glb::Node {
+                    fma: p.concept.as_deref().unwrap_or(&p.file_id),
+                    parts: vec![p],
+                    material: shade(p.concept.as_deref().unwrap_or(&p.file_id)),
+                })
+                .collect();
+            let (bytes, stats) = glb::build(&glb_nodes, &materials(*sys), HRA_COPYRIGHT)?;
+            let path = female_models.join(format!("{}.glb", sys.file_stem()));
+            fs::write(&path, bytes).with_context(|| format!("yazılamadı: {}", path.display()))?;
+            table.push((format!("female/{}", sys.file_stem()), tris_before, stats));
+
+            for p in ps.iter() {
+                let key = p.concept.clone().unwrap_or_else(|| p.file_id.clone());
+                let (min, max) = p.bounds();
+                let n = info[key.as_str()];
+                parts_json.push(PartJson {
+                    fma: key.clone(),
+                    name: Some(n.name.clone()),
+                    system: *sys,
+                    body: Body::Female,
+                    parent: n.parent.clone(),
+                    files: vec![p.file_id.clone()],
+                    min,
+                    max,
+                    ontology: n.ontology.clone(),
+                });
+            }
         }
         // Grup düğümlerinin adları (üst yapı olarak gösterilir).
         extra_names.extend(
@@ -322,7 +331,7 @@ fn main() -> Result<()> {
         );
     } else {
         eprintln!(
-            "uyarı: {} yok, kadın organları atlandı (scripts/fetch-data.sh)",
+            "uyarı: {} yok, kadın beden atlandı (scripts/fetch-data.sh)",
             hra_dir.display()
         );
     }
@@ -342,8 +351,59 @@ fn main() -> Result<()> {
     let terms = terms_json(&parts_json, &extra_names, &raw_root.join("../terms"))?;
     write_json(&out.join("terms.json"), &terms.table)?;
 
-    report(&table, &before, &fallback, &split, &terms.missing);
+    report(&table, &fallback, &split, &terms.missing);
     Ok(())
+}
+
+/// Kadın setinin tüm dosyalarını okur. Aynı düğüm birden çok dosyada olabilir (böbrek pelvisi hem
+/// renal-pelvis hem ureter dosyasında, birebir aynı mesh): ilki tutulur; mesh'ler farklıysa durur.
+/// Dönen: düğümler ve düğüm anahtarı -> sistem (dosyanın sistemi).
+fn read_hra_female(dir: &Path) -> Result<(Vec<hra::HraNode>, BTreeMap<String, System>)> {
+    let on_disk: BTreeSet<String> = fs::read_dir(dir)?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|f| f.ends_with(".glb"))
+        .collect();
+    let listed: BTreeSet<String> = HRA_FEMALE.iter().map(|(f, _)| (*f).to_owned()).collect();
+    if on_disk != listed {
+        bail!(
+            "{}: HRA_FEMALE listesiyle uyuşmuyor: listede yok {:?}, diskte yok {:?}",
+            dir.display(),
+            on_disk.difference(&listed).collect::<Vec<_>>(),
+            listed.difference(&on_disk).collect::<Vec<_>>()
+        );
+    }
+    let mut nodes: Vec<hra::HraNode> = Vec::new();
+    let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    let mut systems: BTreeMap<String, System> = BTreeMap::new();
+    let mut dup_meshes = 0;
+    for (file, sys) in HRA_FEMALE {
+        for n in hra::read(&dir.join(file))? {
+            match index.get(&n.key) {
+                None => {
+                    index.insert(n.key.clone(), nodes.len());
+                    systems.insert(n.key.clone(), sys);
+                    nodes.push(n);
+                }
+                Some(&i) => match (&nodes[i].part, &n.part) {
+                    (Some(a), Some(b)) => {
+                        if a.positions != b.positions || a.indices != b.indices {
+                            bail!("{}: {file} içinde farklı bir mesh'le yineleniyor", n.key);
+                        }
+                        dup_meshes += 1;
+                    }
+                    (None, None) => {}
+                    _ => bail!("{}: {file} içinde hem grup hem mesh olarak geçiyor", n.key),
+                },
+            }
+        }
+    }
+    println!(
+        "kadın: {} dosya, {} düğüm ({} mesh), aynı mesh iki dosyada: {dup_meshes}",
+        HRA_FEMALE.len(),
+        nodes.len(),
+        nodes.iter().filter(|n| n.part.is_some()).count()
+    );
+    Ok((nodes, systems))
 }
 
 /// Zip'teki `FJ<n>[M].obj` dosyalarını okur; başka bir dosya görürse durur.
@@ -387,18 +447,61 @@ const SHADE_FACTORS: [f32; SHADES] = [0.86, 0.93, 1.0, 1.06, 1.12];
 const BP3D_COPYRIGHT: &str =
     "BodyParts3D, (c) The Database Center for Life Science, CC BY 4.0. Modified.";
 const HRA_COPYRIGHT: &str =
-    "HuBMAP CCF 3D Reference Object Library v1.2 (Human Reference Atlas), CC BY 4.0. Modified.";
-/// data/raw/hra altındaki dosyalar (scripts/fetch-data.sh ile aynı liste).
-const HRA_FILES: [&str; 6] = [
-    "VH_F_Uterus.glb",
-    "VH_F_Ovary_L.glb",
-    "VH_F_Ovary_R.glb",
-    "VH_F_Fallopian_Tube_L.glb",
-    "VH_F_Fallopian_Tube_R.glb",
-    "VH_F_Pelvis.glb",
+    "Human Reference Atlas (HuBMAP), 3D Reference Organs, female, CC BY 4.0. Modified.";
+
+/// data/raw/hra-female altındaki dosyalar (scripts/fetch-data.sh ile aynı liste) ve sistemleri.
+/// Bir dosyanın tüm düğümleri aynı sisteme gider. Lenfoid organlar (dalak, timus, lenf düğümü,
+/// bademcik) BodyParts3D'deki gibi: timus endokrin, ötekiler "diğer". Dişler ağız dosyasında,
+/// ayrılmadıkları için sindirimde (BodyParts3D'de iskelet).
+const HRA_FEMALE: [(&str, System); 44] = [
+    ("3d-vh-f-pelvis.glb", System::Skeletal),
+    ("3d-vh-f-sternum.glb", System::Skeletal),
+    ("3d-vh-f-manubrium.glb", System::Skeletal),
+    ("3d-vh-f-intervertebral-disk.glb", System::Skeletal),
+    ("3d-vh-f-knee-l.glb", System::Skeletal),
+    ("3d-vh-f-knee-r.glb", System::Skeletal),
+    ("3d-allen-f-brain.glb", System::Nervous),
+    ("3d-vh-f-spinal-cord.glb", System::Nervous),
+    ("3d-vh-f-heart.glb", System::Cardiovascular),
+    ("3d-vh-f-blood-vasculature.glb", System::Cardiovascular),
+    ("3d-vh-f-lung.glb", System::Respiratory),
+    ("3d-vh-f-main-bronchus.glb", System::Respiratory),
+    ("3d-vh-f-trachea.glb", System::Respiratory),
+    ("3d-vh-f-larynx.glb", System::Respiratory),
+    ("3d-vh-f-mouth.glb", System::Digestive),
+    ("3d-vh-f-liver.glb", System::Digestive),
+    ("3d-vh-f-pancreas.glb", System::Digestive),
+    ("3d-vh-f-small-intestine.glb", System::Digestive),
+    ("3d-sbu-f-large-intestine.glb", System::Digestive),
+    ("3d-vh-f-omentum.glb", System::Digestive),
+    (
+        "3d-vh-f-epiploic-appendage-of-transverse-colon.glb",
+        System::Digestive,
+    ),
+    ("3d-vh-f-kidney-l.glb", System::Urinary),
+    ("3d-vh-f-kidney-r.glb", System::Urinary),
+    ("3d-vh-f-renal-pelvis-l.glb", System::Urinary),
+    ("3d-vh-f-renal-pelvis-r.glb", System::Urinary),
+    ("3d-vh-f-ureter-l.glb", System::Urinary),
+    ("3d-vh-f-ureter-r.glb", System::Urinary),
+    ("3d-vh-f-urinary-bladder.glb", System::Urinary),
+    ("3d-vh-f-uterus.glb", System::Reproductive),
+    ("3d-vh-f-ovary-l.glb", System::Reproductive),
+    ("3d-vh-f-ovary-r.glb", System::Reproductive),
+    ("3d-vh-f-fallopian-tube-l.glb", System::Reproductive),
+    ("3d-vh-f-fallopian-tube-r.glb", System::Reproductive),
+    ("3d-vh-f-mammary-gland-l.glb", System::Reproductive),
+    ("3d-vh-f-mammary-gland-r.glb", System::Reproductive),
+    ("3d-vh-f-eye-l.glb", System::Sensory),
+    ("3d-vh-f-eye-r.glb", System::Sensory),
+    ("3d-vh-f-thymus.glb", System::Endocrine),
+    ("3d-vh-f-spleen.glb", System::Other),
+    ("3d-nih-f-lymph-node.glb", System::Other),
+    ("3d-vh-f-palatine-tonsil-l.glb", System::Other),
+    ("3d-vh-f-palatine-tonsil-r.glb", System::Other),
+    ("3d-vh-f-skin.glb", System::Integumentary),
+    ("3d-vh-f-adipose.glb", System::Integumentary),
 ];
-/// HRA'da bu kökün altındaki parçalar kemik rengiyle çizilir.
-const HRA_BONE_ROOT: &str = "HRA:VH_F_pelvis";
 
 /// Sistemin `SHADES` tonluk materyal listesi.
 fn materials(s: System) -> Vec<glb::MaterialSpec> {
@@ -429,11 +532,7 @@ fn roughness(s: System) -> f32 {
         System::Muscular => 0.55,
         System::Nervous | System::Endocrine | System::Other => 0.6,
         System::Cardiovascular | System::Sensory => 0.4,
-        System::Respiratory
-        | System::Digestive
-        | System::Urinary
-        | System::Reproductive
-        | System::FemaleReproductive => 0.5,
+        System::Respiratory | System::Digestive | System::Urinary | System::Reproductive => 0.5,
     }
 }
 
@@ -449,7 +548,6 @@ fn srgb_to_linear(c: f32) -> f32 {
 /// Sistem renkleri, **sRGB** (ekranda görünen). Yazarken doğrusala çevrilir (`materials`).
 fn color(s: System) -> [f32; 3] {
     match s {
-        System::FemaleReproductive => [0.82, 0.48, 0.62],
         System::Skeletal => [0.89, 0.85, 0.74],
         System::Muscular => [0.70, 0.20, 0.18],
         System::Nervous => [0.95, 0.85, 0.35],
@@ -472,6 +570,9 @@ struct PartJson {
     name: Option<String>,
     #[serde(serialize_with = "ser_system")]
     system: System,
+    /// Erkekte yazılmaz (dosya küçük kalsın; okuyan taraf varsayılanı erkek alır).
+    #[serde(skip_serializing_if = "is_male", serialize_with = "ser_body")]
+    body: Body,
     /// partof ağacındaki ebeveyn, yoksa isa'daki.
     parent: Option<String>,
     /// OBJ dosya kimlikleri (= glb'de bu düğümün primitive'leri, aynı sırada).
@@ -486,6 +587,14 @@ struct PartJson {
 
 fn ser_system<S: serde::Serializer>(s: &System, ser: S) -> Result<S::Ok, S::Error> {
     ser.serialize_str(s.file_stem())
+}
+
+fn ser_body<S: serde::Serializer>(b: &Body, ser: S) -> Result<S::Ok, S::Error> {
+    ser.serialize_str(b.code())
+}
+
+fn is_male(b: &Body) -> bool {
+    *b == Body::Male
 }
 
 fn parts_json(
@@ -507,6 +616,7 @@ fn parts_json(
                     .or_else(|| data.partof.names.get(fma))
                     .cloned(),
                 system: *sys,
+                body: Body::Male,
                 parent: data
                     .partof
                     .parent
@@ -607,8 +717,7 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 }
 
 fn report(
-    table: &[(System, glb::Stats)],
-    before: &BTreeMap<System, usize>,
+    table: &[(String, usize, glb::Stats)],
     fallback: &[String],
     split: &[&str],
     missing: &[(Lang, usize)],
@@ -616,16 +725,16 @@ fn report(
     const LIMIT: usize = 25 * 1024 * 1024; // Cloudflare Pages dosya sınırı (docs/mimari.md)
     let mb = |b: usize| b as f64 / (1024.0 * 1024.0);
     println!(
-        "{:<15} {:>6} {:>10} {:>10} {:>10} {:>9}",
+        "{:<22} {:>6} {:>10} {:>10} {:>10} {:>9}",
         "sistem", "düğüm", "üçgen önce", "üçgen", "köşe", "MB"
     );
     let (mut t0, mut t, mut v, mut b) = (0, 0, 0, 0);
-    for (sys, s) in table {
+    for (name, t_before, s) in table {
+        let t_before = *t_before;
         let flag = if s.bytes > LIMIT { "  > 25 MB!" } else { "" };
-        let t_before = before[sys];
         println!(
-            "{:<15} {:>6} {:>10} {:>10} {:>10} {:>9.1}{flag}",
-            sys.file_stem(),
+            "{:<22} {:>6} {:>10} {:>10} {:>10} {:>9.1}{flag}",
+            name,
             s.nodes,
             t_before,
             s.triangles,
@@ -635,7 +744,7 @@ fn report(
         (t0, t, v, b) = (t0 + t_before, t + s.triangles, v + s.vertices, b + s.bytes);
     }
     println!(
-        "{:<15} {:>6} {:>10} {:>10} {:>10} {:>9.1}",
+        "{:<22} {:>6} {:>10} {:>10} {:>10} {:>9.1}",
         "toplam",
         "",
         t0,

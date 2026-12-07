@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Ham veriyi data/raw/ altına indirir. Var olan dosyalar yeniden indirilmez.
 # - BodyParts3D 4.0 (~145 MB), CC BY 4.0          -> data/raw/bodyparts3d/
-# - Human Reference Atlas v1.2, kadın (~3 MB), CC BY 4.0 -> data/raw/hra/
+# - Human Reference Atlas kadın seti (~330 MB), CC BY 4.0 -> data/raw/hra-female/
+# - Andreassen vd. 2023 VHF alt ekstremite (~88 MB), CC BY 4.0 -> data/raw/vhf-legs/ (elle; aşağıya bkz.)
 # Lisans ve atıflar: docs/lisans-atif.md
 set -euo pipefail
 
@@ -36,18 +37,6 @@ BP3D=(
   isa_BP3D_4.0_obj_99.zip
 )
 fetch "$ROOT/bodyparts3d" "https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST" "${BP3D[@]}"
-
-# Kadın üreme organları + bağlam için kadın pelvisi. Plasenta bilerek yok (gebelik organı).
-# Bkz. docs/veri-kaynaklari.md 3.1.
-HRA=(
-  VH_F_Uterus.glb
-  VH_F_Ovary_L.glb
-  VH_F_Ovary_R.glb
-  VH_F_Fallopian_Tube_L.glb
-  VH_F_Fallopian_Tube_R.glb
-  VH_F_Pelvis.glb
-)
-fetch "$ROOT/hra" "https://github.com/hubmapconsortium/ccf-releases/raw/main/v1.2/models" "${HRA[@]}"
 
 # fetch_paths <hedef klasör> <taban adres> <yol>...: alt klasörlü adresleri dosya adıyla indirir.
 fetch_paths() {

@@ -1,6 +1,7 @@
 //! rustanatomy: 3D anatomi atlası (Bevy + egui).
 //!
-//! Varlıklar `anatomy-prep` çıktısıdır: <workspace>/assets/models/<sistem>.glb, parts.json,
+//! Varlıklar `anatomy-prep` çıktısıdır: <workspace>/assets/models/<sistem>.glb (kadın beden:
+//! models/female/<sistem>.glb), parts.json,
 //! terms.json (bkz. docs/mimari.md). Panel şimdilik tek pencere; arayüz düzeni sonra elden geçecek.
 
 mod camera;
@@ -10,7 +11,7 @@ mod picking;
 #[cfg(not(target_arch = "wasm32"))]
 mod snapshot;
 
-use anatomy_core::{Lang, System};
+use anatomy_core::{Body, Lang, System};
 use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
@@ -292,23 +293,24 @@ fn system_label(s: System, lang: Lang) -> &'static str {
                 "Other"
             }
         }
-        System::FemaleReproductive => {
-            if tr {
-                "Kadın üreme"
-            } else {
-                "Female reproductive"
-            }
-        }
     }
 }
 
-/// Kadın bedeninin (HRA) sınır kutusu: beden değişince kamera buraya odaklanır.
-fn body_bounds(parts: &Parts, female: bool) -> Option<(Vec3, Vec3)> {
-    let stem = System::FemaleReproductive.file_stem();
+fn body_label(b: Body, lang: Lang) -> &'static str {
+    match (b, lang == Lang::Tr) {
+        (Body::Male, true) => "Erkek",
+        (Body::Male, false) => "Male",
+        (Body::Female, true) => "Kadın",
+        (Body::Female, false) => "Female",
+    }
+}
+
+/// Bedenin sınır kutusu: beden değişince kamera buraya odaklanır.
+fn body_bounds(parts: &Parts, body: Body) -> Option<(Vec3, Vec3)> {
     parts
         .0
         .values()
-        .filter(|p| (p.system == stem) == female)
+        .filter(|p| p.body() == body)
         .map(|p| (Vec3::from(p.min), Vec3::from(p.max)))
         .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
@@ -334,9 +336,9 @@ fn side_panel(
 ) -> Result {
     let lang_now = lang.0;
     let tr = lang_now == Lang::Tr;
-    let female_now = layers.is_female();
+    let body_now = layers.body();
     // Beden değişimi pencere kapandıktan sonra uygulanır (kamera da yeniden odaklanır).
-    let mut switch_body: Option<bool> = None;
+    let mut switch_body: Option<Body> = None;
     // Seç + sistemini aç + odakla (arama sonucu ve "Odakla" düğmesi).
     let mut go_to: Option<String> = None;
 
@@ -353,14 +355,13 @@ fn side_panel(
             });
             ui.separator();
 
-            // Beden: BodyParts3D erkek ya da HRA kadın üreme organları (ayrı kaynak, birlikte gösterilmez).
+            // Beden: BodyParts3D erkek ya da HRA kadın (ayrı kaynak, birlikte gösterilmez).
             ui.horizontal(|ui| {
                 ui.label(if tr { "Beden:" } else { "Body:" });
-                if ui.selectable_label(!female_now, if tr { "Erkek (tam)" } else { "Male (full)" }).clicked() {
-                    switch_body = Some(false);
-                }
-                if ui.selectable_label(female_now, if tr { "Kadın üreme" } else { "Female reproductive" }).clicked() {
-                    switch_body = Some(true);
+                for b in Body::ALL {
+                    if ui.selectable_label(body_now == b, body_label(b, lang_now)).clicked() {
+                        switch_body = Some(b);
+                    }
                 }
             });
             // Deri saydam: iç yapılar görünür, deriye taşan damar/fasya sorunu da kaybolur.
@@ -382,14 +383,14 @@ fn side_panel(
                     ui.small("Sonuç yok.");
                 }
                 for id in hits {
-                    let sys = parts
-                        .0
-                        .get(&id.0)
-                        .and_then(|p| System::from_stem(&p.system));
+                    let part = parts.0.get(&id.0);
+                    let sys = part.and_then(|p| System::from_stem(&p.system));
+                    // Aynı organ iki bedende de olabilir (kalp): beden adı da yazılır.
                     let label = format!(
-                        "{}  ·  {}",
+                        "{}  ·  {}  ·  {}",
                         terms.name(&id.0, lang_now).0,
-                        sys.map_or("?", |s| system_label(s, lang_now))
+                        sys.map_or("?", |s| system_label(s, lang_now)),
+                        part.map_or("?", |p| body_label(p.body(), lang_now))
                     );
                     if ui
                         .selectable_label(selection.0.as_deref() == Some(id.0.as_str()), label)
@@ -408,13 +409,13 @@ fn side_panel(
                 "Systems"
             })
             .default_open(false)
-            .enabled(!female_now)
             .show(ui, |ui| {
-                for sys in System::ALL.into_iter().filter(|s| !s.is_separate_body()) {
+                for sys in System::ALL {
+                    // Bu bedende parçası olmayan sistem (kadında kas) listelenmez.
                     let count = parts
                         .0
                         .values()
-                        .filter(|p| p.system == sys.file_stem())
+                        .filter(|p| p.system == sys.file_stem() && p.body() == body_now)
                         .count();
                     if count == 0 {
                         continue;
@@ -491,20 +492,23 @@ fn side_panel(
 
             ui.separator();
             ui.small("Sol sürükle: döndür · Sağ: kaydır · Tekerlek / iki parmak: yakınlaştır");
-            if female_now {
-                ui.small("Human Reference Atlas, HuBMAP CCF 3D Reference Object Library v1.2, CC BY 4.0 (değiştirildi)");
-            } else {
-                ui.small("BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)");
+            match body_now {
+                Body::Female => {
+                    ui.small("Human Reference Atlas (HuBMAP), 3D Reference Organs, CC BY 4.0 (değiştirildi)");
+                }
+                Body::Male => {
+                    ui.small("BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)");
+                }
             }
         });
 
-    if let Some(female) = switch_body {
-        if female != layers.is_female() {
-            layers.set_female(female);
+    if let Some(body) = switch_body {
+        if body != layers.body() {
+            layers.set_body(body);
             selection.0 = None; // seçim öteki bedende kalmasın
             if let Ok(mut cam) = cams.single_mut() {
-                match (female, body_bounds(&parts, true)) {
-                    (true, Some((min, max))) => cam.focus(min, max),
+                match (body, body_bounds(&parts, body)) {
+                    (Body::Female, Some((min, max))) => cam.focus(min, max),
                     _ => {
                         cam.target = BODY_CENTER;
                         cam.distance = 2.4;
@@ -518,10 +522,10 @@ fn side_panel(
 
     if let Some(fma) = go_to {
         if let Some(p) = parts.0.get(&fma) {
+            if p.body() != layers.body() {
+                layers.set_body(p.body()); // sonuç öteki bedendeyse oraya geç
+            }
             if let Some(s) = System::from_stem(&p.system) {
-                if s.is_separate_body() != layers.is_female() {
-                    layers.set_female(s.is_separate_body()); // sonuç öteki bedendeyse oraya geç
-                }
                 if !layers.is_visible(s) {
                     layers.set(s, true); // kapalı sistemdeki parça seçilince sistemi aç
                 }

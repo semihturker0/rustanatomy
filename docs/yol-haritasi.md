@@ -43,6 +43,11 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
 - [x] "Diğer" 63 -> 20 kavram (tendon/fasya kasa, gırtlak zarları solunuma, bağlar iskelete)
 - [x] `--snapshot` modu + `scripts/snapshot.sh`: ekransız sunucuda görsel denetim (Mesa lavapipe)
 - [ ] **tam kadın beden (karar: seçenek 1, karma, 7 Ara 2026)** — bkz. aşağıdaki "Kadın beden planı"
+  - [x] adım 1: HRA güncel kadın seti (44 GLB) 11 sisteme dağıtıldı, `models/female/<sistem>.glb`;
+    `anatomy-core::Body`, panelde "Beden: Erkek / Kadın" iki bedende aynı katman paneli; düğüm dönüşümü
+    desteği; ekran görüntüsüyle doğrulandı, tarayıcıda denenmedi
+  - [ ] adım 2: VHF bacak seti (dosya elle yüklenecek)
+  - [ ] adım 3: üst gövde iskelet/kas erkekten uyarlama
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"

@@ -28,7 +28,41 @@ impl Lang {
     }
 }
 
-/// Anatomik sistem; her biri ayrı bir .glb dosyasına karşılık gelir.
+/// Beden. Kaynakları ayrı, koordinatları ortak değil: birlikte gösterilmez.
+/// Erkek: BodyParts3D; kadın: Human Reference Atlas kadın seti (docs/veri-kaynaklari.md 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum Body {
+    #[default]
+    Male,
+    Female,
+}
+
+impl Body {
+    pub const ALL: [Body; 2] = [Body::Male, Body::Female];
+
+    /// parts.json'daki `body` alanı.
+    pub fn code(self) -> &'static str {
+        match self {
+            Body::Male => "male",
+            Body::Female => "female",
+        }
+    }
+
+    /// `code`un tersi.
+    pub fn from_code(s: &str) -> Option<Body> {
+        Body::ALL.into_iter().find(|b| b.code() == s)
+    }
+
+    /// assets/ altındaki model yolu: erkek `models/<sistem>.glb`, kadın `models/female/<sistem>.glb`.
+    pub fn model_path(self, s: System) -> String {
+        match self {
+            Body::Male => format!("models/{}.glb", s.file_stem()),
+            Body::Female => format!("models/female/{}.glb", s.file_stem()),
+        }
+    }
+}
+
+/// Anatomik sistem; bir bedende her biri ayrı bir .glb dosyasına karşılık gelir.
 /// Sıralama tanım sırasıdır (= `ALL`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum System {
@@ -46,13 +80,10 @@ pub enum System {
     /// Deri ve kıl.
     Integumentary,
     Other,
-    /// Ayrı beden: Human Reference Atlas kadın üreme organları + pelvis. BodyParts3D erkek bedeniyle
-    /// aynı koordinatta değil, birlikte gösterilmez (docs/veri-kaynaklari.md 3.1).
-    FemaleReproductive,
 }
 
 impl System {
-    pub const ALL: [System; 13] = [
+    pub const ALL: [System; 12] = [
         System::Skeletal,
         System::Muscular,
         System::Nervous,
@@ -65,7 +96,6 @@ impl System {
         System::Endocrine,
         System::Integumentary,
         System::Other,
-        System::FemaleReproductive,
     ];
 
     /// assets/models/<file_stem>.glb
@@ -83,18 +113,12 @@ impl System {
             System::Endocrine => "endocrine",
             System::Integumentary => "integumentary",
             System::Other => "other",
-            System::FemaleReproductive => "female_reproductive",
         }
     }
 
     /// `file_stem`in tersi (parts.json'daki `system` alanı).
     pub fn from_stem(s: &str) -> Option<System> {
         System::ALL.into_iter().find(|x| x.file_stem() == s)
-    }
-
-    /// BodyParts3D erkek bedeninden ayrı gösterilen beden mi?
-    pub fn is_separate_body(self) -> bool {
-        self == System::FemaleReproductive
     }
 }
 
@@ -145,6 +169,21 @@ impl TermTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_codes_and_paths() {
+        for b in Body::ALL {
+            assert_eq!(Body::from_code(b.code()), Some(b));
+        }
+        assert_eq!(
+            Body::Male.model_path(System::Skeletal),
+            "models/skeletal.glb"
+        );
+        assert_eq!(
+            Body::Female.model_path(System::Skeletal),
+            "models/female/skeletal.glb"
+        );
+    }
 
     #[test]
     fn falls_back_to_english() {

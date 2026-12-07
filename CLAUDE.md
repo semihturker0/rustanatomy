@@ -29,15 +29,16 @@ Hedef: tarayıcıda ve eski cihazlarda hafif, hızlı; öğrenciye yönelik.
 ## Durum (7 Ara 2026)
 Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritasi.md` (en altta "Kadın beden planı"
 ve "Yapılacaklar").
-- Veri hattı: BodyParts3D erkek (12 sistem) + HRA v1.2 kadın üreme (`female_reproductive`, ayrı beden).
+- Veri hattı: iki beden (`anatomy-core::Body`): BodyParts3D erkek (12 sistem, `models/<sistem>.glb`) + HRA güncel
+  kadın seti (44 GLB -> 11 sistem, kas yok, `models/female/<sistem>.glb`; eşleme `HRA_FEMALE`).
   Saf Rust sadeleştirme (`simplify.rs`, QEM; harici C/C++ yok, kullanıcı kararı) ve AO (`ao.rs`).
   Renkler sRGB tanımlanır, glTF'ye doğrusal yazılır.
 - Görüntüleyici: bevy 0.20.1 + bevy_egui 0.43.1 (sabit), seçim/ad/arama/katmanlar/Gizle/X-ray/Deri saydam,
-  Beden: Erkek / Kadın üreme. Kendi orbit kameramız (dokunmatik). Gölge çalışmıyor, panelden kaldırıldı.
+  Beden: Erkek / Kadın (her bedende aynı katman paneli, katman durumu beden başına). Kendi orbit kameramız (dokunmatik). Gölge çalışmıyor, panelden kaldırıldı.
+- Yazılımsal render yavaş: çok katmanlı ekran görüntüsü 5 dk'yı aşabilir.
 - Görsel denetim: `--snapshot` + `scripts/snapshot.sh` (yazılımsal Vulkan). Görsel değişikliği kullanıcıya
   göstermeden önce ekran görüntüsüyle kontrol et.
-- Sıradaki (kullanıcının seçtiği sıra): (1) HRA güncel kadın setinden tam kadın beden (`data/raw/hra-female`,
-  44 GLB, indirildi; hepsi ortak beden koordinatında: metre, Y yukarı, +Z ön, doğrulandı), (2) VHF bacak seti
+- Sıradaki (kullanıcının seçtiği sıra): (1) HRA kadın seti YAPILDI (bkz. docs/veri-kaynaklari.md 3.3), (2) VHF bacak seti
   (`data/raw/vhf-legs/final-stl.zip`, site otomatik indirmeyi 403 ile engelliyor; kullanıcı elle yükleyecek),
   pelvisler üst üste oturtularak (ICP) yerleştirilecek, (3) üst gövde iskelet/kas erkekten uyarlanacak
   ("yaklaşık" işaretli; tıp hocalarına danışılacak), sonra doku 2. ve 3. adımlar.

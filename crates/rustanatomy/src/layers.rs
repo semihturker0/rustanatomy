@@ -1,9 +1,10 @@
-//! Sistem katmanları: her sistem (= bir .glb) açılıp kapatılabilir.
+//! Sistem katmanları: her bedende her sistem (= bir .glb) açılıp kapatılabilir.
 //!
 //! Tembel yükleme: bir sistem ilk açıldığında yüklenir, kapatılınca gizlenir (bellekte kalır,
-//! yeniden açmak anında). Açılışta yalnız iskelet açık (docs/mimari.md, performans).
+//! yeniden açmak anında). Açılışta yalnız erkek iskelet açık (docs/mimari.md, performans).
+//! İki bedenin katman durumu ayrı tutulur: bedenler arasında gidip gelince her biri kaldığı gibi açılır.
 
-use anatomy_core::System;
+use anatomy_core::{Body, System};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
 use std::collections::{BTreeMap, HashMap};
@@ -19,71 +20,61 @@ pub enum LayerState {
 
 #[derive(Resource)]
 pub struct Layers {
-    /// İstenen görünürlük. Değiştirmek için `set`.
-    visible: BTreeMap<System, bool>,
-    /// Ayrı beden (HRA kadın) gösteriliyor mu.
-    female: bool,
-    /// Kadın bedenine geçerken erkek katmanlarının durumu (geri dönünce aynen açılır).
-    saved_male: BTreeMap<System, bool>,
-    /// Yüklenmeye başlamış sistemler: kök varlık ve sahne.
-    spawned: HashMap<System, (Entity, Handle<WorldAsset>)>,
+    /// Gösterilen beden.
+    body: Body,
+    /// İstenen görünürlük, beden başına. Değiştirmek için `set`.
+    visible: BTreeMap<(Body, System), bool>,
+    /// Yüklenmeye başlamış katmanlar: kök varlık ve sahne.
+    spawned: HashMap<(Body, System), (Entity, Handle<WorldAsset>)>,
 }
 
 impl Default for Layers {
     fn default() -> Self {
         Layers {
-            visible: BTreeMap::from([(System::Skeletal, true)]),
-            female: false,
-            saved_male: BTreeMap::new(),
+            body: Body::Male,
+            visible: BTreeMap::from([
+                ((Body::Male, System::Skeletal), true),
+                // Kadın bedene ilk geçişte: kemikler ve üreme organları (önceki görünümün devamı).
+                ((Body::Female, System::Skeletal), true),
+                ((Body::Female, System::Reproductive), true),
+            ]),
             spawned: HashMap::new(),
         }
     }
 }
 
 impl Layers {
+    /// Gösterilen bedende sistem açık mı?
     pub fn is_visible(&self, s: System) -> bool {
-        self.visible.get(&s).copied().unwrap_or(false)
+        self.visible.get(&(self.body, s)).copied().unwrap_or(false)
     }
 
+    /// Gösterilen bedende sistemi aç/kapat.
     pub fn set(&mut self, s: System, on: bool) {
-        self.visible.insert(s, on);
+        self.visible.insert((self.body, s), on);
     }
 
-    pub fn is_female(&self) -> bool {
-        self.female
+    pub fn body(&self) -> Body {
+        self.body
     }
 
-    /// Beden değiştir: kadın görünümünde yalnız HRA katmanı açık; erkeğe dönünce önceki katmanlar.
-    pub fn set_female(&mut self, on: bool) {
-        if on == self.female {
+    /// Beden değiştir: öteki bedenin katmanları gizlenir, bu bedeninkiler kaldığı gibi açılır.
+    pub fn set_body(&mut self, b: Body) {
+        if b == self.body {
             return;
         }
-        self.female = on;
-        if on {
-            self.saved_male = self
-                .visible
-                .iter()
-                .filter(|(s, _)| !s.is_separate_body())
-                .map(|(s, v)| (*s, *v))
-                .collect();
-            for v in self.visible.values_mut() {
-                *v = false;
-            }
-            self.visible.insert(System::FemaleReproductive, true);
-        } else {
-            self.visible = std::mem::take(&mut self.saved_male);
-            self.visible.insert(System::FemaleReproductive, false);
-            if !self.visible.values().any(|v| *v) {
-                self.visible.insert(System::Skeletal, true);
-            }
+        self.body = b;
+        if !System::ALL.iter().any(|s| self.is_visible(*s)) {
+            self.set(System::Skeletal, true);
         }
     }
 
+    /// Gösterilen bedende sistemin durumu.
     pub fn state(&self, s: System, assets: &AssetServer) -> LayerState {
         if !self.is_visible(s) {
             return LayerState::Off;
         }
-        match self.spawned.get(&s) {
+        match self.spawned.get(&(self.body, s)) {
             None => LayerState::Loading,
             Some((_, h)) if assets.is_loaded_with_dependencies(h) => LayerState::Ready,
             Some((_, h)) if assets.load_state(h).is_failed() => LayerState::Failed,
@@ -110,24 +101,35 @@ fn sync_layers(
     if !layers.is_changed() {
         return;
     }
-    let wanted: Vec<(System, bool)> = layers.visible.iter().map(|(s, v)| (*s, *v)).collect();
-    for (sys, on) in wanted {
-        match layers.spawned.get(&sys) {
+    let body = layers.body;
+    // Tüm bedenlerin tüm sistemleri: yalnız gösterilen bedende ve açık olanlar görünür.
+    let all: Vec<((Body, System), bool)> = Body::ALL
+        .into_iter()
+        .flat_map(|b| System::ALL.into_iter().map(move |s| (b, s)))
+        .map(|k| {
+            (
+                k,
+                k.0 == body && layers.visible.get(&k).copied().unwrap_or(false),
+            )
+        })
+        .collect();
+    for ((b, sys), on) in all {
+        match layers.spawned.get(&(b, sys)) {
             None if on => {
-                let path = format!("models/{}.glb", sys.file_stem());
+                let path = b.model_path(sys);
                 let handle: Handle<WorldAsset> =
                     assets.load(GltfAssetLabel::Scene(0).from_asset(path));
                 let entity = commands
                     .spawn((
                         WorldAssetRoot(handle.clone()),
-                        Name::new(sys.file_stem()),
+                        Name::new(format!("{}/{}", b.code(), sys.file_stem())),
                         Visibility::Inherited,
                     ))
                     .id();
                 layers
                     .bypass_change_detection()
                     .spawned
-                    .insert(sys, (entity, handle));
+                    .insert((b, sys), (entity, handle));
             }
             None => {}
             Some((entity, _)) => {

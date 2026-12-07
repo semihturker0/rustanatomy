@@ -1,13 +1,15 @@
-//! Human Reference Atlas (HRA v1.2) kadın organ GLB'lerini okur (docs/veri-kaynaklari.md 3.1).
+//! Human Reference Atlas kadın seti GLB'lerini okur (docs/veri-kaynaklari.md 3).
 //!
-//! Dosyalara bakılarak doğrulanan biçim (7 Ara 2026, 6 dosya):
-//! - metre, Y yukarı, tüm organlar ortak bir pelvis çerçevesinde (birbirine göre hizalı);
-//! - düğümlerde dönüşüm yok; her mesh düğümü tek primitive, üçgen, u16 indeks, f32 konum;
+//! Dosyalara bakılarak doğrulanan biçim (7 Ara 2026, 44 dosya):
+//! - metre, Y yukarı, +Z ön; tüm organlar ortak beden çerçevesinde (birbirine göre hizalı);
+//! - düğüm dönüşümü yalnız iki dosyada (omentum, epiploik ek: öteleme + tekdüze ölçek). Uygulanınca
+//!   organ yerine oturuyor (omentum bağırsakların önüne); uygulanmazsa karaciğerin arkasında kalıyor;
+//! - her mesh düğümü tek primitive, üçgen, u16/u32 indeks, f32 konum;
 //! - gömülü tek BIN tampon; bazı görünümlerde byteStride var (12 / 16);
 //! - düğüm `extras`'ında `ontologyid` (FMA ya da UBERON) ve `label`; kimlikler tekil değil
 //!   (sol ve sağ kemik dokusu aynı UBERON kodunu taşır), bu yüzden anahtar düğüm adıdır.
 //!
-//! Beklenmeyen bir şey görülürse (dönüşüm, sparse, başka tür) okuma durur: yanlış geometri üretmeyelim.
+//! Beklenmeyen bir şey görülürse (sparse, başka tür) okuma durur: yanlış geometri üretmeyelim.
 //! JSON doğrudan serde_json ile okunur: gltf-json `extras`'ı ancak ek özellikle verir.
 
 use crate::obj::ObjPart;
@@ -29,8 +31,6 @@ pub struct HraNode {
     pub ontology: Option<String>,
     /// En yakın ata düğümün anahtarı.
     pub parent: Option<String>,
-    /// En üstteki atanın anahtarı (ör. `HRA:VH_F_pelvis`): renk/materyal seçimi için.
-    pub root: String,
     pub part: Option<ObjPart>,
 }
 
@@ -61,22 +61,30 @@ fn parse(doc: &Value, bin: &[u8]) -> Result<Vec<HraNode>> {
     let name_of = |i: usize| nodes[i]["name"].as_str().unwrap_or("node").to_owned();
     let key_of = |i: usize| format!("{KEY_PREFIX}{}", name_of(i));
 
+    let local = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| local_matrix(n).with_context(|| name_of(i)))
+        .collect::<Result<Vec<_>>>()?;
+
     let mut out = Vec::with_capacity(nodes.len());
     for (i, n) in nodes.iter().enumerate() {
-        for k in ["matrix", "translation", "rotation", "scale"] {
-            ensure!(
-                n.get(k).is_none(),
-                "{}: düğüm dönüşümü ({k}) beklenmiyordu",
-                name_of(i)
-            );
-        }
-        let mut root = i;
-        while let Some(&p) = parent_of.get(&root) {
-            root = p;
+        // Dünya matrisi = kökten bu düğüme yerel matrislerin çarpımı.
+        let mut world = local[i];
+        let mut a = i;
+        while let Some(&p) = parent_of.get(&a) {
+            world = mul(&local[p], &world);
+            a = p;
         }
         let label = n["extras"]["label"].as_str();
         let part = match n["mesh"].as_u64() {
-            Some(m) => Some(read_mesh(doc, bin, m as usize, &name_of(i), &key_of(i))?),
+            Some(m) => {
+                let mut part = read_mesh(doc, bin, m as usize, &name_of(i), &key_of(i))?;
+                if world != IDENTITY {
+                    transform(&mut part, &world);
+                }
+                Some(part)
+            }
             None => None,
         };
         out.push(HraNode {
@@ -84,11 +92,106 @@ fn parse(doc: &Value, bin: &[u8]) -> Result<Vec<HraNode>> {
             name: display_name(&name_of(i), label),
             ontology: n["extras"]["ontologyid"].as_str().map(str::to_owned),
             parent: parent_of.get(&i).map(|&p| key_of(p)),
-            root: key_of(root),
             part,
         });
     }
     Ok(out)
+}
+
+/// 4x4 matris, satır öncelikli: `m[satır][sütun]`.
+type Mat4 = [[f64; 4]; 4];
+
+const IDENTITY: Mat4 = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut m = [[0.0; 4]; 4];
+    for (r, row) in m.iter_mut().enumerate() {
+        for (c, x) in row.iter_mut().enumerate() {
+            *x = (0..4).map(|k| a[r][k] * b[k][c]).sum();
+        }
+    }
+    m
+}
+
+/// glTF düğümünün yerel matrisi: `matrix` (sütun öncelikli) ya da T * R * S.
+fn local_matrix(n: &Value) -> Result<Mat4> {
+    let nums = |k: &str, len: usize| -> Result<Option<Vec<f64>>> {
+        let Some(v) = n.get(k).filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        let a: Vec<f64> = v
+            .as_array()
+            .with_context(|| format!("{k} dizi değil"))?
+            .iter()
+            .map(|x| x.as_f64().with_context(|| format!("{k}: sayı değil")))
+            .collect::<Result<_>>()?;
+        ensure!(a.len() == len, "{k}: {len} sayı bekleniyordu");
+        Ok(Some(a))
+    };
+    if let Some(a) = nums("matrix", 16)? {
+        let trs = ["translation", "rotation", "scale"];
+        ensure!(
+            trs.iter().all(|k| n.get(*k).is_none_or(Value::is_null)),
+            "matrix ile TRS birlikte"
+        );
+        let mut m = [[0.0; 4]; 4];
+        for (c, col) in a.chunks(4).enumerate() {
+            for (r, x) in col.iter().enumerate() {
+                m[r][c] = *x;
+            }
+        }
+        return Ok(m);
+    }
+    let t = nums("translation", 3)?.unwrap_or(vec![0.0; 3]);
+    let q = nums("rotation", 4)?.unwrap_or(vec![0.0, 0.0, 0.0, 1.0]);
+    let s = nums("scale", 3)?.unwrap_or(vec![1.0; 3]);
+    let (x, y, z, w) = (q[0], q[1], q[2], q[3]);
+    let r = [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y - z * w),
+            2.0 * (x * z + y * w),
+        ],
+        [
+            2.0 * (x * y + z * w),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z - x * w),
+        ],
+        [
+            2.0 * (x * z - y * w),
+            2.0 * (y * z + x * w),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ];
+    let mut m = IDENTITY;
+    for i in 0..3 {
+        for j in 0..3 {
+            m[i][j] = r[i][j] * s[j];
+        }
+        m[i][3] = t[i];
+    }
+    Ok(m)
+}
+
+/// Konumlara dünya matrisini uygular; ayna dönüşümünde (det < 0) üçgen yönünü çevirir.
+fn transform(part: &mut ObjPart, m: &Mat4) {
+    for p in &mut part.positions {
+        let v = [p[0] as f64, p[1] as f64, p[2] as f64];
+        *p = [0, 1, 2].map(|r| (m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3]) as f32);
+    }
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if det < 0.0 {
+        for t in part.indices.as_chunks_mut::<3>().0 {
+            t.swap(1, 2);
+        }
+    }
 }
 
 fn read_mesh(doc: &Value, bin: &[u8], mesh: usize, node: &str, key: &str) -> Result<ObjPart> {
@@ -291,7 +394,6 @@ mod tests {
         assert_eq!(n.name, "Thing");
         assert_eq!(n.ontology.as_deref(), Some("FMA:1"));
         assert_eq!(n.parent.as_deref(), Some("HRA:VH_F_group"));
-        assert_eq!(n.root, "HRA:VH_F_group");
         let p = n.part.as_ref().unwrap();
         assert_eq!(
             (p.positions.len(), p.indices.as_slice()),
@@ -300,12 +402,41 @@ mod tests {
         assert!(nodes[0].part.is_none());
     }
 
+    /// Ebeveyn (öteleme + ölçek) ve çocuk (Z etrafında 90°) dönüşümleri sırayla uygulanır.
     #[test]
-    fn rejects_node_transform() {
-        let doc = serde_json::json!({
-            "buffers": [{"byteLength": 0}],
-            "nodes": [{"name": "x", "scale": [2, 2, 2]}]
-        });
-        assert!(parse(&doc, &[]).is_err());
+    fn applies_node_transforms() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let parent = serde_json::json!({"translation": [1, 2, 3], "scale": [2, 2, 2]});
+        let child = serde_json::json!({"rotation": [0, 0, s, s]});
+        let m = mul(
+            &local_matrix(&parent).unwrap(),
+            &local_matrix(&child).unwrap(),
+        );
+        let mut p = ObjPart {
+            positions: vec![[1.0, 0.0, 0.0]],
+            ..Default::default()
+        };
+        transform(&mut p, &m);
+        // (1,0,0) -> döndür (0,1,0) -> ölçekle (0,2,0) -> ötele (1,4,3)
+        let got = p.positions[0];
+        for (g, w) in got.iter().zip([1.0, 4.0, 3.0]) {
+            assert!((g - w).abs() < 1e-6, "{got:?}");
+        }
+        // Sütun öncelikli `matrix` aynı sonucu vermeli.
+        let cols: Vec<f64> = (0..16).map(|i| m[i % 4][i / 4]).collect();
+        let as_matrix = local_matrix(&serde_json::json!({ "matrix": cols })).unwrap();
+        assert_eq!(as_matrix, m);
+    }
+
+    #[test]
+    fn mirror_flips_winding() {
+        let mut p = ObjPart {
+            positions: vec![[0.0; 3]; 3],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        };
+        let m = local_matrix(&serde_json::json!({"scale": [-1, 1, 1]})).unwrap();
+        transform(&mut p, &m);
+        assert_eq!(p.indices, vec![0, 2, 1]);
     }
 }

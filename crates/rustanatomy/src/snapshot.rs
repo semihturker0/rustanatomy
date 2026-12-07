@@ -15,7 +15,7 @@ use crate::data::Parts;
 use crate::layers::{LayerState, Layers};
 use crate::picking::{Selection, SkinXRay, ViewMode};
 use crate::Shadows;
-use anatomy_core::System;
+use anatomy_core::{Body, System};
 use bevy::app::AppExit;
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
@@ -170,14 +170,14 @@ fn drive(
     }
     if !progress.configured {
         progress.configured = true;
-        layers.set_female(args.female);
+        // --layers seçilen bedene uygulanır (--female ile kadın).
+        layers.set_body(if args.female {
+            Body::Female
+        } else {
+            Body::Male
+        });
         for s in System::ALL {
-            if !s.is_separate_body() {
-                layers.set(s, args.layers.contains(&s));
-            }
-        }
-        if args.female {
-            layers.set(System::FemaleReproductive, true);
+            layers.set(s, args.layers.contains(&s));
         }
         selection.0 = args.select.clone();
         *mode = args.mode;
@@ -189,7 +189,7 @@ fn drive(
                 .as_ref()
                 .and_then(|f| parts.0.get(f))
                 .map(|p| (Vec3::from(p.min), Vec3::from(p.max)));
-            let female_box = crate::body_bounds(&parts, true);
+            let female_box = crate::body_bounds(&parts, Body::Female);
             match (focus, args.female, female_box) {
                 (Some((a, b)), _, _) => cam.focus(a, b),
                 (None, true, Some((a, b))) => cam.focus(a, b),

@@ -34,8 +34,12 @@ ekranda model + arama + bilgi kartı
 
 skeletal, muscular, nervous, cardiovascular, respiratory, digestive, urinary, reproductive,
 sensory (göz), endocrine, integumentary (deri), other.
-Ayrı beden: female_reproductive (Human Reference Atlas; erkek bedeniyle aynı koordinatta değil, panelde
-"Beden" seçimiyle tek başına gösterilir). HRA anahtarları `HRA:<düğüm adı>` (FMA değil; kaynakta kimlik tekil değil).
+İki beden (`anatomy-core::Body`): erkek (BodyParts3D, `models/<sistem>.glb`) ve kadın (Human Reference Atlas
+kadın seti, `models/female/<sistem>.glb`; aynı 12 sistem adı, kadında kas yok). Koordinatları ortak değil,
+panelde "Beden" seçimiyle tek başına gösterilir; her bedenin katman durumu ayrı tutulur. parts.json `body`
+alanı yalnız kadında yazılır. Kadın dosyası -> sistem eşlemesi `anatomy-prep/src/main.rs` `HRA_FEMALE`.
+HRA anahtarları `HRA:<düğüm adı>` (FMA değil; kaynakta kimlik tekil değil). HRA kadın çerçevesi: metre, Y yukarı,
++Z ön, orijin pelviste; iki dosyadaki düğüm dönüşümü (omentum, epiploik ek) okurken uygulanır.
 - Materyal: sistem başına 5 ton (anahtarın karmasıyla seçilir), sisteme göre pürüzlülük.
 Atama `element_parts`'tan: bir OBJ'yi içeren ilk kök kazanır (`anatomy-prep/src/systems.rs`,
 öncelik sıralı liste). Neden ağaç değil: docs/veri-kaynaklari.md 1.2.
