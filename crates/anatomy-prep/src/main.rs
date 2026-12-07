@@ -14,9 +14,12 @@ mod ao;
 mod bp3d;
 mod glb;
 mod hra;
+mod icp;
 mod obj;
 mod simplify;
+mod stl;
 mod systems;
+mod vhf;
 
 use anatomy_core::{Body, Lang, System};
 use anyhow::{bail, Context, Result};
@@ -269,7 +272,16 @@ fn main() -> Result<()> {
         let female_models = models.join("female");
         fs::create_dir_all(&female_models)
             .with_context(|| format!("oluşturulamadı: {}", female_models.display()))?;
-        let (nodes, systems_of) = read_hra_female(&hra_dir)?;
+        let (mut nodes, mut systems_of) = read_hra_female(&hra_dir)?;
+        let vhf_zip = raw_root.join("vhf-legs/final-stl.zip");
+        if vhf_zip.exists() {
+            add_vhf_legs(&vhf_zip, &mut nodes, &mut systems_of)?;
+        } else {
+            eprintln!(
+                "uyarı: {} yok, kadın bacak kas/kemikleri atlandı (docs/yol-haritasi.md)",
+                vhf_zip.display()
+            );
+        }
         let info: BTreeMap<&str, &hra::HraNode> =
             nodes.iter().map(|n| (n.key.as_str(), n)).collect();
 
@@ -352,6 +364,76 @@ fn main() -> Result<()> {
     write_json(&out.join("terms.json"), &terms.table)?;
 
     report(&table, &fallback, &split, &terms.missing);
+    Ok(())
+}
+
+/// VHF bacak setini (Andreassen vd.) kadın bedenine ekler: segment başına HRA'ya hizalanır (`vhf.rs`),
+/// HRA'nın diz dosyasındaki femur/tibia/fibula/patella VHF'ninkilerle değiştirilir.
+/// Kas -> kas sistemi; kemik, kıkırdak, bağ -> iskelet.
+fn add_vhf_legs(
+    zip: &Path,
+    nodes: &mut Vec<hra::HraNode>,
+    systems: &mut BTreeMap<String, System>,
+) -> Result<()> {
+    let start = std::time::Instant::now();
+    let parts = vhf::read_zip(zip)?;
+    let placed = {
+        let by_key: BTreeMap<&str, &ObjPart> = nodes
+            .iter()
+            .filter_map(|n| n.part.as_ref().map(|p| (n.key.as_str(), p)))
+            .collect();
+        vhf::place(parts, |k| by_key.get(k).copied())?
+    };
+    let before = nodes.len();
+    nodes.retain(|n| !vhf::REPLACED_HRA.contains(&n.key.as_str()));
+    if before - nodes.len() != vhf::REPLACED_HRA.len() {
+        bail!("HRA'dan çıkarılacak kemiklerin bazıları yok");
+    }
+    // Üst yapı grupları: taraf + doku.
+    let mut groups = BTreeSet::new();
+    for p in placed {
+        let group = format!("VHF:{:?}_{:?}", p.side, p.tissue);
+        if groups.insert(group.clone()) {
+            let side = if p.side == vhf::Side::Left {
+                "left"
+            } else {
+                "right"
+            };
+            let what = match p.tissue {
+                vhf::Tissue::Bone => "bones",
+                vhf::Tissue::Cartilage => "articular cartilages",
+                vhf::Tissue::Ligament => "knee ligaments",
+                vhf::Tissue::Muscle => "muscles",
+            };
+            nodes.push(hra::HraNode {
+                key: group.clone(),
+                name: format!("{what} of {side} lower limb"),
+                ontology: None,
+                parent: None,
+                part: None,
+            });
+        }
+        let key = vhf::key(p.side, p.tissue, &p.name);
+        let mut part = p.part;
+        part.file_id = key.trim_start_matches("VHF:").to_owned();
+        part.concept = Some(key.clone());
+        systems.insert(
+            key.clone(),
+            if p.tissue == vhf::Tissue::Muscle {
+                System::Muscular
+            } else {
+                System::Skeletal
+            },
+        );
+        nodes.push(hra::HraNode {
+            key,
+            name: vhf::display_name(p.side, p.tissue, &p.name),
+            ontology: None,
+            parent: Some(group),
+            part: Some(part),
+        });
+    }
+    println!("vhf: bitti ({:.1} sn)", start.elapsed().as_secs_f32());
     Ok(())
 }
 

@@ -38,3 +38,20 @@ MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri li
 - Değişiklik notu: konumlar birleştirildi (weld), sadeleştirildi, normaller ve ortam gölgelemesi hesaplandı,
   sistem başına glb dosyalarında toplandı.
 - Uygulama kadın görünümündeyken atıf satırı panelde gösterilir.
+
+## Visible Human Female alt ekstremite (Andreassen vd., eklendi 7 Ara 2026)
+
+> Lower extremity geometry of the Visible Human Female, Center for Orthopaedic Biomechanics,
+> University of Denver (Andreassen et al. 2022), CC BY 4.0. Modified.
+
+- Lisans: CC BY 4.0 (zip içindeki README.txt, 7 Ara 2026'da okundu).
+- Kaynak: https://digitalcommons.du.edu/visiblehuman/1 ("Final 3D STL Models"); tam veri DOI
+  https://doi.org/10.56902/COB.vh.2022.0
+- README'nin istediği alıntılar:
+  - Andreassen, T. E., Hume, D. R., Hamilton, L. D., Walker, K. E., Higinbotham, S. E., & Shelburne, K. B.
+    "Three-dimensional lower extremity musculoskeletal geometry of the Visible Human Female and Male."
+    Scientific Data, 2022. https://doi.org/10.1038/s41597-022-01905-2
+  - Andreassen, T. E., Hume, D. R., Hamilton, L. D., Higinbotham, S. E. & Shelburne, K. B.
+    "An Automated Process for 2D and 3D Finite Element Overclosure and Gap Adjustment using Radial Basis
+    Function Networks." arXiv, 2022. https://doi.org/10.48550/arXiv.2209.06948
+- Değişiklik notu: eksenleri ve birimi çevrildi, HRA pelvisine hizalandı (ICP), birleştirildi, sadeleştirildi.

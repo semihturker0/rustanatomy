@@ -48,7 +48,11 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
   - [x] adım 1: HRA güncel kadın seti (44 GLB) 11 sisteme dağıtıldı, `models/female/<sistem>.glb`;
     `anatomy-core::Body`, panelde "Beden: Erkek / Kadın" iki bedende aynı katman paneli; düğüm dönüşümü
     desteği; ekran görüntüsüyle doğrulandı, tarayıcıda denenmedi
-  - [ ] adım 2: VHF bacak seti (dosya elle yüklenecek)
+  - [x] adım 2: VHF bacak seti (Andreassen vd., 128 STL; `stl.rs`, `icp.rs`, `vhf.rs`). Karar (kullanıcı,
+    7 Ara 2026): segment başına katı hizalama (pelvis / uyluk / baldır+ayak / patella; HRA bacakları
+    eklem başına 8-13° farklı duruşta), femur/tibia/fibula/patella VHF'den (HRA'dakiler çıkarıldı), pelvis
+    HRA'dan. Kas/kıkırdak/bağ: köşe çoğunluğu en yakın segment. Kadında 76 kas. Segment RMS 2,3-2,7 mm.
+    Ekran görüntüsüyle doğrulandı; bilinen sorunlar aşağıda "Revizyon".
   - [ ] adım 3: üst gövde iskelet/kas erkekten uyarlama
 
 ## Faz 4 - Öğrenme
@@ -85,3 +89,14 @@ Açık lisanslı tam kadın iskelet + kas seti yok (araştırma: docs/veri-kayna
 - **Quiz:** "hangi yerde ne var", eşleştirme vb. (Faz 4).
 - **Hata bildirme / not alma:** kullanıcı (ve tıp hocaları) yanlışlık gördüğü parçayı işaretleyip not alabilsin.
 - **Daha kullanıcı dostu, anlaşılır arayüz** (sonda elden geçirilecek).
+
+## Revizyon (kod bitince ele alınacak; kullanıcı kararı 7 Ara 2026)
+
+- **Kadın ayakları deriden taşıyor:** VHF ayak kemikleri baldır dönüşümüyle taşınıyor; HRA'da ayak kemiği yok,
+  HRA derisinde ayak düz basıyor, VHF'de (kadavra) aşağı bükülü. Öneri: ayağı ayak bileği ekseni etrafında
+  deri içinde kalacak şekilde döndürmek (ayrı segment, referansı deri).
+- **İki segmente yayılan yapılar:** diz bağları, adduktorlar, grasilis, pektineus, gluteus maksimus, kuadratus
+  femoris tek segmentle taşınıyor; segment sınırındaki uçta duruş farkı kadar kayma olabilir (prep raporu
+  listeler). Gerekirse yumuşak deformasyon (eklem çevresinde dönüşüm karışımı).
+- **Dizde çift yüzey:** HRA diz dosyasının kondil/kıkırdak/entez yamaları VHF femurunun üstünde (~2-3 mm) yer yer
+  çift görünüyor. Seçenek: VHF kıkırdağı varken HRA yamalarını gizlemek ya da VHF femuruna izdüşürmek.

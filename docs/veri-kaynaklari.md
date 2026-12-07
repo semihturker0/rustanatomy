@@ -139,3 +139,17 @@ Açık lisanslı (yeniden dağıtılabilir) tam kadın iskelet + kas seti buluna
 - Pelvis kompakt ve süngerimsi kemik katmanlarını ayrı mesh olarak içerir; ikisi de tutulur (iç katman
   Gizle / X-ray ile görülür).
 - Tek BIN tampon, u16/u32 indeks, yalnız üçgen; 1040 düğüm, 873 mesh.
+
+### 3.4 VHF alt ekstremite (Andreassen vd. 2022): dosyalara bakılarak doğrulananlar (7 Ara 2026)
+
+`data/raw/vhf-legs/final-stl.zip` (elle indirildi: site Cloudflare korumalı). Okuyucu: `stl.rs`, `vhf.rs`.
+- 128 STL + README.txt (lisans CC BY 4.0, alıntılar: docs/lisans-atif.md). Sol: 15 kemik, 8 kıkırdak, 4 bağ, 38 kas;
+  sağ: 13 kemik (sakrum, koksiks yalnız solda), 8 kıkırdak, 4 bağ, 38 kas.
+- 126 binary STL (MATLAB stlwrite), 2 ASCII (sağ biceps femoris uzun/kısa baş, MeshLab). Köşeler paylaşılmaz.
+- mm, RAS (+X kişinin sağı, +Y ön, +Z yukarı). Femur ~417 mm.
+- Ad tutarsızlıkları (sağda `BicepsFemorisLongHead`, `QuadratisFemoris`, `Semitendonosus`; iki tarafta `Illiacus`,
+  `Calcaneous`) tek yazıma çevrilir (`vhf::canonical`). `Phalanges` metatarsları da içeriyor (sınır kutusu orta
+  ayağa uzanıyor; ayrı metatars dosyası yok).
+- HRA ile aynı kadın: kemik kemiğe ICP'de ölçek ~1,00 (femur 1,002, tibia 1,017/1,001), RMS 2,2-3 mm.
+  Ama HRA bacakları duruşça farklı: segmentler pelvise göre 8-13° dönmüş (yalnız pelvise hizalanınca femur
+  ortanca 9-11 mm, %90 30-35 mm uzakta kalıyordu).
