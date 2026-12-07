@@ -37,6 +37,9 @@ pub const SYSTEM_ROOTS: &[Root] = &[
     r(Isa, "FMA7591", "costal cartilage", Skeletal),
     r(Isa, "FMA10446", "intervertebral disk", Skeletal),
     r(Isa, "FMA12516", "tooth", Skeletal),
+    // FMA'da aşil tendonu "skeletal ligament" alt türü: "ligament organ"dan önce yakalanmazsa iskelete
+    // düşüyor ve kas katmanı kapalıyken bileğin arkasında havada asılı kalıyordu (7 Ara 2026).
+    r(Isa, "FMA51061", "calcaneal tendon", Muscular),
     r(Isa, "FMA21496", "ligament organ", Skeletal),
     r(Isa, "FMA5022", "muscle organ", Muscular),
     r(Isa, "FMA85453", "head of muscle organ", Muscular),

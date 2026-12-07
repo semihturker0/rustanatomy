@@ -41,6 +41,8 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
 - [x] görüntü: renkler sRGB->doğrusal düzeltildi, açılı üç noktalı ışık, sistem başına 5 ton, sisteme göre
   pürüzlülük, "Deri saydam" düğmesi; ekran görüntüsüyle (lavapipe) doğrulandı. Gölge çalışmıyor, panelden kalktı.
 - [x] "Diğer" 63 -> 20 kavram (tendon/fasya kasa, gırtlak zarları solunuma, bağlar iskelete)
+- [x] aşil tendonu iskeletten kasa (FMA'da "skeletal ligament" alt türü; iskelet görünümünde bilek arkasında
+  havada asılı yelpaze gibi duruyordu; ekran görüntüsüyle doğrulandı)
 - [x] `--snapshot` modu + `scripts/snapshot.sh`: ekransız sunucuda görsel denetim (Mesa lavapipe)
 - [ ] **tam kadın beden (karar: seçenek 1, karma, 7 Ara 2026)** — bkz. aşağıdaki "Kadın beden planı"
   - [x] adım 1: HRA güncel kadın seti (44 GLB) 11 sisteme dağıtıldı, `models/female/<sistem>.glb`;
