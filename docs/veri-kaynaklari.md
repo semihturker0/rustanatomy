@@ -224,3 +224,38 @@ Taro/Hanako (sözleşme); JF-103 voksel (lisans yok); 解剖学用語 13版, TDK
 
 **Açık doğrulamalar:** MuscleMap ağırlık lisansı; FMA ontoloji lisansı; BodyParts3D ja dosyasında gerçek Japonca
 satır sayısı; Wikidata tr/ja etiketlerinin kaynağı; kadavra (VHF) ve hasta BT verisi için etik görüşü (danışman).
+
+**2. ve 3. tarama turu (12 Ara 2026; veri depoları, 3B arşivler, tıbbi görüntü arşivleri, kod platformları,
+hibeler; 3. turda engellenen siteler `veri-erisim-mcp` aracıyla API'ler üzerinden yeniden denendi):**
+
+- **G1/G2 sonucu:** açık lisanslı (CC0/CC BY), taramaya dayalı bir kadın üst gövde ya da karın duvarı kas seti
+  hiçbir alanda bulunamadı. NIH hibe çıktıları (U01AR072989 Andreassen/Shelburne, R01AR073831 Damon; RePORTER
+  API, 39 yayın) gövde, üst ekstremite ya da tüm vücut DTI verisi yayımlamamış. Yol: Andreassen hizalı BT ve
+  kriyosekşından kendi segmentasyonumuz.
+- Kadın referansları (tarama): TotalSegmentator'dan üretilmiş 4 kadın gövde GLB'si (`codepawl/ct-anatomy-glb`,
+  CC BY 4.0, kaslar kaba gruplar); kadın pelvik taban kas kompleksi istatistiksel şekil modeli (Mendeley
+  `75vnsc24wk`, 48 kadın, CC BY 4.0); Çin Visible Human anal sfinkter 3B (figshare 1519992, 4 kadın, CC BY 4.0);
+  Multimodal-HC (Hugging Face `DEPICT-RH/Multimodal-HC`, 100 sağlıklı kişi tüm vücut BT/MR, CC BY 4.0; etiketler
+  otomatik TotalSegmentator çıktısı, ham DICOM sözleşmeyle kısıtlı).
+- G3 (tarama): skapula ve humerus STL (Zenodo 18705106, CC BY 4.0, demografi CSV'de; distal humerus doğrulanmadı);
+  4. kaburga BT yüzeyleri (Zenodo 23834517, 453 kişi, 228 kadın, CC BY 4.0, LICENSE.txt okunmadı); NAKO kaburga
+  kafesi şekil modeli (Zenodo 22237859, MIT etiketi); CCSeg kostal kıkırdak (CC BY-SA 4.0, 6-35 yaş). Hyoid için
+  kadın kaynağı yok. Not: Hugging Face `BoneHub/visible-human-3d-models` zaten kullandığımız settir (3.5); dirsek,
+  hyoid, kostal kıkırdak orada da yok.
+- G4: Alvar (Zenodo 14901199; erkek, 398 kas, Laplace vektör alanıyla simüle lif yönü, CC BY-SA 4.0). Veri
+  kullanılmaz; yöntem kendi CC BY mesh'lerimize Rust'ta uygulanabilir.
+- G5: Havelkova vd. el/omuz kas yolları ve yapışma alanları (Zenodo 3685622, 3954024, 4485931; CC BY 4.0;
+  kadavra cinsiyeti yazmıyor).
+- G9 (Rust): `dicom`, `nifti`, `fast-surface-nets`, `meshopt`, `kiddo`; segmentasyon modeli ONNX olarak `ort`
+  ya da `tract` ile (çalıştığı doğrulanmadı). Olgun bir Rust kayıt (registration) ya da mesh onarım crate'i yok.
+- Yeni ipucu: "Datasets for acquiring 3D bone shapes: a systematic review" (J Biomech 2026,
+  doi 10.1016/j.jbiomech.2026.113288), G3 için dizin.
+- **Kullanılamayanlar (yeni):** ortalama kadın OpenSim modeli (Stansfield 2026, CC BY-NC); Framingham üst gövde
+  modelleri (CC BY-NC); SKEL, OSSO, SMPL ailesi (ticari olmayan araştırma lisansı); FeMMe (TU Delft, "all rights
+  reserved", yalnız bacak); Scan-the-World gövde/kol kasları (CC BY-NC-SA); Deakin VHF kesitleri (CC BY-NC);
+  Balgrist önkol zarı (Zenodo 3725911; metaveri CC BY, açıklama yeniden dağıtımı kısıtlıyor: çelişkili);
+  BodyParts3D 4.3 tam çözünürlük (CC BY-SA 2.1 JP, belgesiz uç noktalardan); NIH 3D hyoid 3DPX-000718 ve
+  aksiller kemikler 3DPX-016667 (CC BY-NC-SA); OrganUI, female-atlas, open-anatomy-3d (yeni geometri yok; kadın
+  kasları erkekten deforme); MeshLib (ticari olmayan lisans).
+- Elle açılacaklar (otomatik erişim engelli ya da robots.txt yasak): MorphoSource; nature.com; DyABD
+  (Recherche Data Gouv); OSF `svwa7` (MyoSegmenTUM lisansı).

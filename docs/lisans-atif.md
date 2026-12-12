@@ -66,3 +66,22 @@ MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri li
 - Veri kartının istediği alıntılar: bu veri seti (yukarıdaki) **ve** Andreassen vd. 2023 (Sci Data 10, 34;
   https://doi.org/10.1038/s41597-022-01905-2), çünkü onların hizalanmış BT'sinden türetilmiş.
 - Değişiklik notu: eksenleri ve birimi çevrildi, kadın bedenine hizalandı, birleştirildi, sadeleştirildi.
+
+## Visible Human Project (NLM): kadın bedeninin ortak kaynağı (eklendi 12 Ara 2026)
+
+> Courtesy of the U.S. National Library of Medicine.
+
+- Neden: kadın bedenindeki HRA (`VH_F`), Andreassen vd. ve BoneHub verilerinin hepsi Visible Human Project
+  kadın verisinden (BT, kriyosekşın) türetilmiştir. NLM bu ibarenin açık ve görünür biçimde yazılmasını ister.
+- Şartlar: https://www.nlm.nih.gov/databases/download/terms_and_conditions.html (son gözden geçirme 21 Mayıs 2019,
+  12 Ara 2026'da birebir okundu). Özet: kaynak NLM olarak belirtilir; NLM'nin ürünü onayladığı ima edilmez;
+  yeniden dağıtan, verinin en güncel sürümünü tutar ya da ürünün NLM'nin en güncel verisini yansıtmadığını
+  açıkça belirtir.
+- Bu yüzden "Hakkında" ekranına ve dağıtılan paketlere ek not: "Bu uygulamadaki kadın modelleri Visible Human
+  Project verisinden türetilmiş üçüncü taraf veri setlerinden üretilmiştir ve NLM'nin en güncel verisini
+  yansıtmayabilir. NLM bu uygulamayı onaylamamıştır."
+- Telif durumu: NLM politikası ABD devlet eserlerinin telife tabi olmadığını söyler
+  (https://www.nlm.nih.gov/web_policies.html); VHP görüntülerinin devlet eseri sayılıp sayılmadığı
+  doğrulanmadı. Bkz. `docs/veri-kaynaklari.md` 3.6.
+- Uygulamada henüz gösterilmiyor (kadın görünümünde panelde yalnız HRA yazıyor; "Revizyon" listesindeki atıf
+  maddesiyle birlikte yapılacak).
