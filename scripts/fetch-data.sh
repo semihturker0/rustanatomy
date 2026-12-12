@@ -7,6 +7,7 @@
 #   ve kadının tam BT'si (~501 MB) -> data/raw/bonehub-female-ct/
 # - BodyParts3D Japonca ad listeleri (en/kanji/kana), CC BY 4.0 -> data/raw/bodyparts3d/
 # - Utah omuz ve humerus modelleri v1.11 (~1,06 GB), CC BY 4.0 -> data/raw/utah-shoulder/
+# - Noto Sans JP Regular (Sans2.004, ~4,4 MB), SIL OFL 1.1 -> data/raw/noto-sans-jp/ (Japonca arayüz fontu)
 # - İsteğe bağlı (NLM_VHF=1): NLM Visible Human kadın renkli kesitleri, baş/göğüs/karın (~9,2 GB),
 #   NLM Terms and Conditions -> data/raw/nlm-vhf/PNG_format/
 # Lisans ve atıflar: docs/lisans-atif.md
@@ -182,6 +183,15 @@ unzip -o -q -j "$ROOT/utah-shoulder/database_v1.11.zip" \
   "paired_humeri_STLs/paired_humerus_026_F_57_L.stl" "paired_humeri_STLs/paired_humerus_026_F_57_R.stl" \
   -d "$ROOT/utah-shoulder/stl"
 unzip -o -q -j "$ROOT/utah-shoulder/database_v1.11.zip" "*.csv" -d "$ROOT/utah-shoulder/csv"
+
+# Noto Sans JP Regular, notofonts/noto-cjk Sans2.004 etiketi (SIL OFL 1.1). anatomy-prep yalnız kullanılan
+# karakterleri assets/fonts/ja.otf olarak yazar (font.rs). Bkz. docs/lisans-atif.md.
+NOTO_REV=523d033d6cb47f4a80c58a35753646f5c3608a78
+fetch "$ROOT/noto-sans-jp" "https://raw.githubusercontent.com/notofonts/noto-cjk/$NOTO_REV/Sans/SubsetOTF/JP" \
+  NotoSansJP-Regular.otf
+fetch "$ROOT/noto-sans-jp" "https://raw.githubusercontent.com/notofonts/noto-cjk/$NOTO_REV" LICENSE
+check "$ROOT/noto-sans-jp/NotoSansJP-Regular.otf" sha256 dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073
+check "$ROOT/noto-sans-jp/LICENSE" sha256 6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2
 
 # NLM Visible Human kadın renkli kesitleri (NLM Terms and Conditions; bkz. docs/lisans-atif.md). Büyük olduğu için
 # yalnız NLM_VHF=1 ile. Dosya adları bölge dizinindeki index.html'den; NLM özet değeri yayımlamıyor, sayı denetlenir.

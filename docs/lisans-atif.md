@@ -109,3 +109,16 @@ MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri li
 - BoneHub atfı (yukarıda) kapsar; ayrıca `CT/Image/02_Female.nii.gz` kullanılır (hyoid, kostal kıkırdak ve
   karın duvarı segmentasyonu için kaynak). Bu dosyadan türetilen her mesh için hem BoneHub hem Andreassen vd. hem
   NLM atfı gerekir.
+
+## Noto Sans JP (Japonca arayüz fontu, eklendi 13 Ara 2026)
+
+> Noto Sans JP. Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
+> SIL Open Font License 1.1. Modified (character subset).
+
+- Kaynak: `notofonts/noto-cjk`, `Sans2.004` etiketi (commit `523d033d`), `Sans/SubsetOTF/JP/NotoSansJP-Regular.otf`;
+  SHA-256 `scripts/fetch-data.sh`'te. Lisans metni depodaki `LICENSE`'tan birebir okundu (13 Ara 2026).
+- Ad tablosunda ayrılmış font adı (Reserved Font Name) yok: alt kümenin adı değiştirilmedi.
+- OFL şartı 2: her kopyada telif notu ve lisans olmalı. `anatomy-prep` fontun yanına `assets/fonts/OFL.txt`
+  yazar (telif satırı + lisansın tamamı); dağıtılan her pakete bu dosya girer. Font tek başına satılamaz (şart 1).
+- Değişiklik: yalnız kullanılan karakterler (Japonca terimler, kana, CJK noktalama, tam genişlikli biçimler) `skera`
+  ile ayıklandı (`anatomy-prep/src/font.rs`).

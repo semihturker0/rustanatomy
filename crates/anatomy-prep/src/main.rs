@@ -16,6 +16,7 @@ mod arm;
 mod bonehub;
 mod bp3d;
 mod ct;
+mod font;
 mod glb;
 mod hra;
 mod icp;
@@ -467,6 +468,23 @@ fn main() -> Result<()> {
         ja_lists.as_ref(),
     )?;
     write_json(&out.join("terms.json"), &terms.table)?;
+
+    // Japonca font: terimlerdeki ve arayüzdeki (`rustanatomy` dil düğmesi "日本語") karakterler.
+    if raw_root.join(font::SOURCE).exists() {
+        let mut text = String::from("日本語");
+        for t in terms.table.values().filter_map(|m| m.get(Lang::Ja.code())) {
+            text.push_str(&t.name);
+            for s in &t.synonyms {
+                text.push_str(s);
+            }
+        }
+        println!("{}", font::write(&raw_root, &out, &text)?);
+    } else {
+        eprintln!(
+            "uyarı: {} yok, Japonca font yazılmadı (scripts/fetch-data.sh)",
+            raw_root.join(font::SOURCE).display()
+        );
+    }
 
     report(&table, &fallback, &split, &terms.missing);
     Ok(())

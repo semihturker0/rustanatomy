@@ -27,16 +27,18 @@ Faz 1 bitti (6 Ara 2026). İskelet tarayıcıda doğru göründü (Faz 2).
 - [x] izole et ("Gizle"), X-ray (yarı saydam, `picking.rs`; tarayıcıda denenmedi)
 
 Faz 2 tamam (6 Ara 2026), kullanıcının tarayıcı denemesi bekleniyor. Açık: dokunmatik denenmedi,
-Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
+Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB sıkıştırmasız.
 
 ## Faz 3 - Terimler ve arama
 - [x] dil seçimi, eksik çeviri işareti (Faz 2'de yapıldı)
 - [x] arama -> seç + odakla (`anatomy-core::search`: tüm diller + eş anlamlılar, Türkçe karakter
   duyarsız; kapalı sistemdeki sonuç sistemi açar; tarayıcıda denenmedi)
 - [x] tembel sistem yükleme (`layers.rs`: ilk açılışta yükle, kapatınca gizle; tarayıcıda denenmedi)
-- [ ] Japonca font (CJK; kaynak ve boyut kararı bekliyor)
+- [x] Japonca font (13 Ara 2026): Noto Sans JP Regular (OFL 1.1), `anatomy-prep/src/font.rs` yalnız kullanılan
+  karakterleri `skera` ile ayıklar (4,4 MB -> 176 KB, `assets/fonts/ja.otf` + `OFL.txt`); görüntüleyici yedek font
+  olarak yükler (`font.rs`). Dil düğmesi "日本語". Sistem adları Japonca'da hâlâ İngilizce.
 - [x] Japonca adlar BodyParts3D listelerinden (13 Ara 2026, `ja.rs`; 1432 parça, 1053'ü 左/右 kuralıyla türetildi;
-  ayrıntı docs/veri-kaynaklari.md 3.7). Font gelene kadar ekranda görünmez.
+  ayrıntı docs/veri-kaynaklari.md 3.7).
 - [ ] Türkçe terim tablosu (kaynak kararı bekliyor)
 - [x] kadın üreme organları, ayrı beden (HRA v1.2: uterus, ovaryum, fallop tüpü, pelvis; `hra.rs`;
   "Beden: Erkek / Kadın üreme"; tarayıcıda denenmedi)

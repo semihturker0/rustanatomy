@@ -6,6 +6,7 @@
 
 mod camera;
 mod data;
+mod font;
 mod layers;
 mod picking;
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,7 +49,7 @@ fn main() {
         }),
         ..default()
     }))
-    .add_plugins(EguiPlugin::default())
+    .add_plugins((EguiPlugin::default(), font::FontPlugin))
     .add_systems(Startup, setup)
     .add_systems(EguiPrimaryContextPass, side_panel);
     add_common(&mut app);
@@ -216,16 +217,18 @@ fn apply_shadows(shadows: Res<Shadows>, mut lights: Query<&mut DirectionalLight,
 #[derive(Resource)]
 struct UiLang(Lang);
 
-fn lang_label(l: Lang) -> &'static str {
+/// Dil düğmesinin yazısı. "日本語" egui'nin varsayılan fontunda yok: Japonca font (`font.rs`) yüklenene kadar
+/// Latin harfle.
+fn lang_label(l: Lang, ja_font: bool) -> &'static str {
     match l {
         Lang::En => "English",
-        // "日本語" egui varsayılan fontunda yok (kare kutu); CJK font gelene kadar Latin harfle.
+        Lang::Ja if ja_font => "日本語",
         Lang::Ja => "Japanese",
         Lang::Tr => "Türkçe",
     }
 }
 
-/// Sistem adları. Japonca font gelene kadar Japonca'da İngilizce gösterilir.
+/// Sistem adları. Japonca'da şimdilik İngilizce (Japonca karşılıkları ve fontta glifleri eklenmedi).
 fn system_label(s: System, lang: Lang) -> &'static str {
     let tr = lang == Lang::Tr;
     match s {
@@ -352,6 +355,7 @@ fn side_panel(
     terms: Res<Terms>,
     search: Res<Search>,
     mut query: Local<SearchText>,
+    ja_font: Res<font::JaFont>,
     mut cams: Query<&mut OrbitCamera>,
 ) -> Result {
     let lang_now = lang.0;
@@ -370,7 +374,7 @@ fn side_panel(
         .show(contexts.ctx_mut()?, |ui| {
             ui.horizontal(|ui| {
                 for l in Lang::ALL {
-                    ui.selectable_value(&mut lang.0, l, lang_label(l));
+                    ui.selectable_value(&mut lang.0, l, lang_label(l, ja_font.0));
                 }
             });
             ui.separator();
