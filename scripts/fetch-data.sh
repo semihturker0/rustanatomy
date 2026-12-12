@@ -4,6 +4,9 @@
 # - Human Reference Atlas kadın seti (~330 MB), CC BY 4.0 -> data/raw/hra-female/
 # - Andreassen vd. 2023 VHF alt ekstremite (~88 MB), CC BY 4.0 -> data/raw/vhf-legs/ (elle; aşağıya bkz.)
 # - BoneHub Visible Human kadın tam iskelet (~290 MB), CC BY 4.0 -> data/raw/bonehub-female/
+#   ve kadının tam BT'si (~501 MB) -> data/raw/bonehub-female/ct/
+# - BodyParts3D Japonca ad listeleri (en/kanji/kana), CC BY 4.0 -> data/raw/bodyparts3d/
+# - Utah omuz ve humerus modelleri v1.11 (~1,06 GB), CC BY 4.0 -> data/raw/utah-shoulder/
 # Lisans ve atıflar: docs/lisans-atif.md
 set -euo pipefail
 
@@ -135,6 +138,42 @@ curl -fsSL --retry 3 "https://huggingface.co/api/datasets/BoneHub/visible-human-
       curl -fL --retry 3 -s -o "$dest.part" "$BONEHUB/resolve/$BONEHUB_REV/$p"
       mv "$dest.part" "$dest"
     done
+
+# check <dosya> <algoritma> <beklenen özet>: indirilen dosyanın özeti tutmazsa durur.
+check() {
+  local got
+  got=$("${2}sum" "$1" | cut -d' ' -f1)
+  if [[ "$got" != "$3" ]]; then
+    echo "HATA: $1 özeti tutmuyor ($2: $got, beklenen $3)" >&2
+    exit 1
+  fi
+}
+
+# Kadının tam BT'si (BoneHub, aynı sabit sürüm; CC BY 4.0, ~501 MB). Andreassen vd.'nin hizalı BT'sinden.
+# 673x670x1727 voksel, 0,72x0,72x1 mm; yatay görüş alanı 486 mm (kollar dışarıda). Bkz. docs/veri-kaynaklari.md 3.7.
+CT="$ROOT/bonehub-female/ct/02_Female.nii.gz"
+if [[ -s "$CT" ]]; then
+  echo "var: bonehub-female/ct/02_Female.nii.gz"
+else
+  mkdir -p "$(dirname "$CT")"
+  echo "+ curl bonehub-female/ct/02_Female.nii.gz"
+  curl -fL --retry 3 -o "$CT.part" "$BONEHUB/resolve/$BONEHUB_REV/visible_human_3d_models/CT/Image/02_Female.nii.gz"
+  mv "$CT.part" "$CT"
+fi
+check "$CT" sha256 638c569c9a702a6c7b3f50e36fe4be8ef7acc2ab0c53d960ad19418d7f00d979
+
+# BodyParts3D Japonca ad listeleri (en, kanji, kana; CC BY 4.0). Karşılığı olmayan satırlarda kanji/kana
+# sütununa İngilizce kopyalanmış (isa: 2905 kavramın 747'sinde gerçek Japonca). Bkz. docs/veri-kaynaklari.md 3.7.
+fetch "$ROOT/bodyparts3d" "https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST" \
+  isa_parts_list.txt partof_parts_list.txt
+check "$ROOT/bodyparts3d/isa_parts_list.txt" sha256 e5f32398b916e259b88b8aabadac347fe4e0d6bcb2b6535a45ec66b5e60b32b5
+check "$ROOT/bodyparts3d/partof_parts_list.txt" sha256 dd29cceba270ffaa5d5f53003b1c3284f70a15fba7137bb81f26f176f4bdb5e3
+
+# Henninger vd., Utah omuz ve humerus modelleri v1.11 (CC BY 4.0, ~1,06 GB). Kadın tam humerusları dirsek ucu
+# (distal humerus) için. Sürüm sabit: https://doi.org/10.5281/zenodo.19077748. Bkz. docs/veri-kaynaklari.md 3.7.
+fetch "$ROOT/utah-shoulder" "https://zenodo.org/records/19077748/files" database_v1.11.zip README_v1.11.pdf
+check "$ROOT/utah-shoulder/database_v1.11.zip" md5 fd87208ea7484b27b6ce0ebfba6711fb
+check "$ROOT/utah-shoulder/README_v1.11.pdf" md5 445ba26b9ec5065d24d893d0395e000a
 
 echo
 echo "Bitti: $ROOT"

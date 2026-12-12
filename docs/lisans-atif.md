@@ -86,3 +86,26 @@ MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri li
   doğrulanmadı. Bkz. `docs/veri-kaynaklari.md` 3.6.
 - Uygulamada henüz gösterilmiyor (kadın görünümünde panelde yalnız HRA yazıyor; "Revizyon" listesindeki atıf
   maddesiyle birlikte yapılacak).
+
+## Utah omuz ve humerus modelleri (eklendi 12 Ara 2026; kadın dirsek ucu için)
+
+> 3D models of the human scapula and humerus with defined anatomic landmarks (v1.11), Henninger Lab,
+> University of Utah, 2026, doi:10.5281/zenodo.19077748, CC BY 4.0. Modified.
+
+- Lisans: CC BY 4.0 (Zenodo kayıt metaverisi `cc-by-4.0`, 12 Ara 2026'da okundu; README lisans yazmıyor).
+- Kaynak: https://zenodo.org/records/19077748 (Henninger, Heath B.; veri toplayanlar: Chalmers, Jacxsens, Kawakami,
+  Kolz, Sulkar, Suter, Zitnay).
+- Kullanılan: yalnız seçilen kadın tam humerus(lar)ının distal ucu (seçim `docs/veri-kaynaklari.md` 3.7).
+- Değişiklik notu: kadın iskeletine ölçeklenip hizalandı (ICP), distal uç kesilip birleştirildi, sadeleştirildi.
+- Panelde "yaklaşık (başka bir kadından uyarlandı)" diye işaretlenecek.
+
+## BodyParts3D Japonca adları (eklendi 12 Ara 2026)
+
+- BodyParts3D ile aynı lisans ve atıf (yukarıda). Dosyalar: `isa_parts_list.txt`, `partof_parts_list.txt`
+  (kanji, kana). Yalnız gerçek Japonca içeren satırlar kullanılır.
+
+## BoneHub: kadının tam BT'si
+
+- BoneHub atfı (yukarıda) kapsar; ayrıca `CT/Image/02_Female.nii.gz` kullanılır (hyoid, kostal kıkırdak ve
+  karın duvarı segmentasyonu için kaynak). Bu dosyadan türetilen her mesh için hem BoneHub hem Andreassen vd. hem
+  NLM atfı gerekir.

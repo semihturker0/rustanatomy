@@ -275,3 +275,37 @@ hibeler; 3. turda engellenen siteler `veri-erisim-mcp` aracıyla API'ler üzerin
   - Hâlâ elle açılacak: Smithsonian 3D, Embodi3D, Phenome10K (Cloudflare); Mendeley Data ve SimTK aramaları
     (sonuçlar JavaScript ile, araçla yakalanamadı); NIH 3D `3DPX-016838` kaynak verisi; Zenodo 18705106 README
     (PDF) ve demografi CSV'si (1 GB zip içinde).
+
+### 3.7 İndirilen yeni veriler: dosyalara bakılarak doğrulananlar (12 Ara 2026)
+
+Hepsi `scripts/fetch-data.sh` ile, sürüm sabit, özet kontrollü (`check`).
+
+**Kadının tam BT'si** (`data/raw/bonehub-female/ct/02_Female.nii.gz`, BoneHub, CC BY 4.0, 3.5 ile aynı sürüm `9cdfccf`)
+- SHA-256 `638c569c…d979`; sabit sürümdeki ve `main`'deki LFS özetiyle aynı.
+- NIfTI-1, uint16 (veri türü 512), 673 x 670 x 1727 voksel, 0,723 x 0,723 x 1,0 mm, slope 1 / intercept 0
+  (HU'ya dönüşüm doğrulanmadı), qform ve sform tanımlı. Kapsam 486 x 484 x 1727 mm: baştan ayağa, ama **yatay görüş
+  alanı kolları almıyor** (BoneHub'da dirseğin eksik olmasının sebebi). Hyoid ve kostal kıkırdak alanın içinde.
+- Kişi (`CT/metadata.json`): kadın, 59 yaş, 1,57 m, 88 kg, BMI 35,7. Kaynak: Andreassen vd.'nin hizalı BT'si.
+
+**BodyParts3D Japonca ad listeleri** (`isa_parts_list.txt`, `partof_parts_list.txt`; CC BY 4.0, DBCLS lisans sayfası
+`https://dbarchive.biosciencedbc.jp/jp/bodyparts3d/lic.html`)
+- UTF-8, sekme ayrımlı, 5 sütun: `concept id` (FMA), `representation id`, `en`, `kanji`, `kana`. Eşanlamlılar `;` ile.
+- isa: 2905 kavram, **747'sinde gerçek Japonca** (kanji sütununda Japon karakteri); partof: 1368 kavramın 297'si.
+  Karşılığı olmayan satırlarda kanji/kana sütununa İngilizce ad kopyalanmış: bu satırlar Japonca sayılmaz.
+- Bizim modeldeki parçaların kapsamı henüz ölçülmedi.
+
+**Utah omuz ve humerus modelleri v1.11** (Henninger vd., `https://doi.org/10.5281/zenodo.19077748`, 17 Mart 2026)
+- Lisans: Zenodo kaydının metaverisi `cc-by-4.0` (12 Ara 2026'da API'den okundu). README lisans yazmıyor.
+- v1.1'in (18705106) yerine: v1.11 paired_humeri tablosundaki kilo birimi hatasını düzeltir (lb → kg).
+- MD5: zip `fd87208ea7484b27b6ce0ebfba6711fb`, README `445ba26b9ec5065d24d893d0395e000a` (Zenodo'daki değerlerle aynı).
+- 700 STL, 7 CSV. Dosya adı `Grup_numara_cinsiyet_yaş_taraf_kemik.stl`; CSV'de **kadın = 0**, erkek = 1;
+  "Whole Humerus 1/0", "Pathology", "Cadaver 1/0" sütunları. Koordinatlar BT'nin kendi sistemi, duruş rastgele.
+- 425 satırın 135'i kadın; 81 kadın tam humerus; bunların 57'sinde patoloji `NA`. Dikkat: kadavralarda sağlık
+  geçmişi yok, yalnız BT'ye bakılmış; `NA` "sağlıklı olduğu doğrulandı" demek değil (hoca listesine).
+- Çoğu kadavra, bir kısmı yaşayan hasta; hepsi anonimleştirilmiş (README). Etik notu için danışmana.
+- Dirsek ucu için adaylar (modelimiz 59 y, 157 cm, 88 kg): `paired_humerus_026_F_57` (57 y, 168 cm, 85,5 kg, sağ+sol
+  aynı kişi), `paired_humerus_055_F_66` (66 y, 160 cm, 81,8 kg), `single_shoulder_122_F_58` (58 y, 160 cm, yalnız sağ).
+
+**İndirilemeyenler:** Mendeley pelvik taban modeli (`10.17632/75vnsc24wk.1`, CC BY 4.0, DataCite'tan okundu)
+tarayıcı dışı indirmeye 403 veriyor; Andreassen indirme bağlantıları Cloudflare doğrulamasına takılıyor
+(`cf-mitigated: challenge`). İkisi elle indirilecek.
