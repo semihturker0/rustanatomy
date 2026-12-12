@@ -167,3 +167,60 @@ Açık lisanslı (yeniden dağıtılabilir) tam kadın iskelet + kas seti buluna
 - Ücretsiz kadın kas verisi araştırması (7 Ara 2026, geniş tarama): açık lisanslı kadın üst gövde kas seti yok
   (adaylar NC lisanslı, ticari ya da yalnız birkaç kas). Ayrıntı ve bağlantılar oturum özetinde; en yakın yollar
   MuscleMap (lisansı doğrulanmadı) ve VHF kesitlerini kendimiz segmente etmek.
+
+### 3.6 Eksik veri taraması (12 Ara 2026)
+
+Amaç: kadın bedenindeki eksikler için açık lisanslı veri. Tarama 5 kaynak alanında yapıldı (Türkçe, İngilizce,
+Latince, Japonca kaynaklar ve veri setleri); yalnız sayfa okundu, hiçbir şey indirilmedi. Durum etiketleri:
+**birebir okundu** = lisans metni kaynağın kendi sayfasında okundu (aşağıda alıntı); **tarama** = taramada
+görüldü, lisans birebir okunmadı, kullanmadan önce okunacak.
+
+Eksikler: G1 kadın üst gövde kasları, G2 karın duvarı kasları, G3 dirsek/hyoid/kostal kıkırdak, G4 kas lif yönü,
+G5 kas yapışma yerleri ve sütürler, G6 doku görünüşü, G7 terimler (tr/ja/la), G8 kadına özgü doğruluk kaynakları,
+G9 araçlar.
+
+**Birebir okunan lisanslar (12 Ara 2026):**
+- Andreassen vd., Visible Human Female (`https://digitalcommons.du.edu/visiblehuman/1/`, DOI 10.56902/COB.vh.2022.1):
+  "This work is licensed under a Creative Commons Attribution 4.0 International License". Lisans sayfanın tamamı
+  için tek; indirilebilir öğeler: hizalı kriyosekşın DICOM (463 MB), hizalı BT DICOM (302 MB; "CT scans are full
+  scans going from the head-to-toes"), hizalı görüntüler .mat/.tif (1,5 GB), segmentasyon maskeleri (MHD, .mat/.tif,
+  3D Slicer; 1,3-2,6 GB), ham/yumuşatılmış/son STL (506/173/88 MB), metaveri. Kriyosekşın görüntülerinin kapsamı
+  (baştan ayağa mı, çözünürlük) sayfada yazmıyor: doğrulanmadı. Sayfa yeni geometri katkısını açıkça davet ediyor:
+  "Adding new geometries is encouraged and can be added to the dataset by contacting the authors."
+- NLM Visible Human Project ham verisi (`https://www.nlm.nih.gov/research/visible/getting_data.html`): "As of July
+  2019, the NLM Data License has been replaced by Terms and Conditions. No registration is required". Şartlar
+  (`https://www.nlm.nih.gov/databases/download/terms_and_conditions.html`, son gözden geçirme 21 Mayıs 2019):
+  kaynak olarak "Courtesy of the U.S. National Library of Medicine" ibaresi açık ve görünür biçimde yazılır;
+  NLM'nin onayı ima edilmez; yeniden dağıtan, verinin en güncel sürümünü tutar ya da güncel olmadığını açıkça
+  belirtir. Türev ürünü yasaklayan madde yok. CC lisansı değil; türev mesh'i CC BY ile dağıtmanın bu şartlarla
+  çelişmediği yorumumuzdur, hukuki görüş değildir (danışmana sorulacak). Kadın verisi ~40 GB, 0,33 mm küp voksel,
+  BT 1 mm, PNG önerilir.
+  NLM telif politikası (`https://www.nlm.nih.gov/web_policies.html`, "Copyright"): "Works produced by the U.S.
+  government are not subject to copyright protection in the United States. [...] Please acknowledge NLM as the
+  source of the information by including the phrase “Courtesy of the National Library of Medicine” or “Source:
+  National Library of Medicine.”" VHP görüntüleri sözleşmeli bir üniversitede (Colorado) üretildiği için "devlet
+  eseri" sayılıp sayılmadığı doğrulanmadı; IDC sayfası "public-domain library", data.gov kaydı ODbL diyor
+  (ikisi de birebir okunmadı). Her durumda atıf ibaresi yazılır.
+- **Not:** HRA, Andreassen ve BoneHub verileri Visible Human Project'ten türetildiği için NLM ibaresi
+  `docs/lisans-atif.md`'de olmalı; henüz yok.
+
+**Eksik başına en iyi adaylar (tarama):**
+
+| Eksik | Aday | Lisans (tarama) | Not |
+|---|---|---|---|
+| G1, G2, G3 | Andreassen hizalı BT/kriyosekşın + TotalSegmentator açık görevleri (`head_muscles`, `headneck_muscles`, `abdominal_muscles`, `total`) ya da MuscleMap | veri CC BY 4.0 (birebir okundu); TotalSegmentator kodu Apache-2.0; MuscleMap kodu MIT, ağırlıkları okunmadı | hazır kadın üst gövde kas seti yok; aynı kadından kendimiz segmente ederiz; Python/PyTorch gerekir |
+| G2 | TotalSegmentator `abdominal_muscles` (rectus abdominis, dış/iç oblik, T4-L4) | Apache-2.0 | transversus abdominis yok; kalite ölçülmedi |
+| G4 | açık 3B lif verisi yok; Ward 2009, Charles 2019 (DTI) tabloları | olgu, atıfla | araştırma konusu |
+| G5 | Zenodo 3685622 el/omuz kas yapışma geometrisi | CC BY 4.0 | kısmi |
+| G6 | Andreassen hizalı kriyosekşın görüntüleri (gerçek doku rengi); ambientCG, Poly Haven (CC0, anatomi dokusu yok) | CC BY 4.0 / CC0 | |
+| G7 | Wikidata (FMA'lı 79.024 öğe; etiket la 2.015, ja 3.936, tr 1.164); BodyParts3D `isa_parts_list.txt` / `partof_parts_list.txt` (en, kanji, kana) | CC0 / CC BY 4.0 | Türkçe zayıf; karşılığı olmayan ja satırlarında İngilizce kopya var |
+| G8 | Janssen 2000, Audenaert 2019, Türk örneklemli 3B BT pelvis çalışmaları, JAEA JPF fantomu (MIT) | yalnız atıf / referans | hoca incelemesi için |
+
+**Kullanılamayanlar (tarama):** OrganUI muscles-3d (BodyParts3D 3.0 türevi, CC BY-SA 2.1 JP, yeni geometri yok);
+TA2/FIPAT (CC BY-ND; yalnız atıf); TotalSegmentator MR veri seti, AbdomenAtlas, TLEM 2.0 (NC); CADS (kaynağa göre
+karma, NC dahil); TotalSegmentator lisanslı görevleri (`thigh_shoulder_muscles`, `tissue_types` vb.); NICT
+Taro/Hanako (sözleşme); JF-103 voksel (lisans yok); 解剖学用語 13版, TDK terim bankası (telif); SPL/Open Anatomy
+(3D Slicer lisansı); SAROS (lisans uygun ama kaslar tek etiket); OpenSkeleton (CC BY-NC-ND).
+
+**Açık doğrulamalar:** MuscleMap ağırlık lisansı; FMA ontoloji lisansı; BodyParts3D ja dosyasında gerçek Japonca
+satır sayısı; Wikidata tr/ja etiketlerinin kaynağı; kadavra (VHF) ve hasta BT verisi için etik görüşü (danışman).

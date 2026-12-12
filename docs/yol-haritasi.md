@@ -114,8 +114,9 @@ Açık lisanslı tam kadın iskelet + kas seti yok (araştırma: docs/veri-kayna
 - **Kafatası konumu:** C2 ile taşınıyor; baş derisine göre birkaç mm yana kaymış görünüyor (ölçülmedi); beyin
   kutusu kafatası kutusuna tam sığmıyor (beyin sapı olabilir, doğrulanmadı).
 - **Ayak parmakları** deriden hafif taşıyor (BoneHub ayakları da BT'deki aşağı bükülü duruşta).
-- **"Fit" (temsili) deri seçeneği** (kullanıcı isteği 7 Ara 2026): gerçek deri varsayılan kalır; kaslar bitince
-  kas katmanının üstüne sarılmış ince bir dış yüzey, panelde "temsili" işaretli. Karar bekliyor.
+- **Temsili dış yüzey seçeneği** (kullanıcı isteği 7 Ara 2026): gerçek deri varsayılan kalır; kaslar bitince
+  kas katmanının üstüne sarılmış, daha düzgün modellenmiş ince bir dış yüzey, panelde "temsili" işaretli.
+  Karar bekliyor.
 - **Parmaklar:** her parmak metakarp başında deri içine döndürülüyor; işaret parmakları (%53-66) ve sol orta parmak
   (%56) hâlâ deri dışında (BT'de kıvrık, HRA derisinde açık; tek eklemli dönme yetmiyor, falanks başına gerekir).
 - **Üst kol** %11-14 deri dışı (obez kolda omuz/koltuk altı).
