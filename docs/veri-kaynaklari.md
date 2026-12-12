@@ -259,3 +259,19 @@ hibeler; 3. turda engellenen siteler `veri-erisim-mcp` aracıyla API'ler üzerin
   kasları erkekten deforme); MeshLib (ticari olmayan lisans).
 - Elle açılacaklar (otomatik erişim engelli ya da robots.txt yasak): MorphoSource; nature.com; DyABD
   (Recherche Data Gouv); OSF `svwa7` (MyoSegmenTUM lisansı).
+- 3. tur, depolar ve sayfalar (12 Ara 2026, `veri-erisim-mcp` ile):
+  - Tam iskelet, hyoid ve kostal kıkırdak dahil: NIH 3D `3DPX-016838` (My Segmenter, "Licensing: CC-BY"; parçalar
+    016835-016837, 016807, 016808, 016813) ve onun Sketchfab türevi (`911b9df7e7834175b69b4840ea15e054`, Terrie
+    Simmons-Ehrhardt; API'de CC BY 4.0; hyoid BT'den ayrıca segmente, kostal kıkırdak kaburgadan düzenlenmiş; "noai"
+    etiketi var). Kaynak BT'nin kim olduğu ve cinsiyeti okunamadı (NIH 3D "Source Data Details" bölümü kapalı).
+    Kadın olduğu doğrulanmadıkça G3 için yalnız referans.
+  - 4. kaburga (Zenodo 23834517): LICENSE.txt birebir okundu, CC BY 4.0; 228 kadın; kıkırdak yok.
+  - Alvar (Zenodo 14901199): README birebir okundu, "licensed under Creative Commons Attribution-ShareAlike 4.0
+    International"; erkek; voksel başına lif yönü.
+  - CCSeg kostal kıkırdak (OSF `vf87b`): OSF'de lisans tanımlı değil (node_license boş) → kullanılamaz.
+  - MorphoSource API'si (robots.txt izin veriyor): insan hyoid kayıtlarının hepsi "CommercialUseNotPermitted".
+  - NIH 3D: "costal cartilage" ve "female skeleton" aramaları boş; dirsek girişleri patolojik.
+  - FeMMe deposu: lisans "not yet been determined" (tüm hakları saklı).
+  - Hâlâ elle açılacak: Smithsonian 3D, Embodi3D, Phenome10K (Cloudflare); Mendeley Data ve SimTK aramaları
+    (sonuçlar JavaScript ile, araçla yakalanamadı); NIH 3D `3DPX-016838` kaynak verisi; Zenodo 18705106 README
+    (PDF) ve demografi CSV'si (1 GB zip içinde).
