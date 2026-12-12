@@ -500,23 +500,34 @@ pub fn fit(
     })
 }
 
-/// Dirsek boşluğunu erkek kemiğinden doldurma (kullanıcı kararı 7 Ara 2026, seçenek b).
-/// BoneHub'da distal humerus ve proksimal radius/ulna yok (kaynak BT'nin görüş alanı dışında).
+/// Kaynak BT'nin görüş alanı dışında kalan kemik parçasını bir bağışçı kemikten doldurur
+/// (12 Ara 2026; önceki "kesik uçtan öte" kuralının yerine).
 ///
-/// Erkek kemiği (tam) kadının kısmi kemiğine katı ICP ile oturtulur (kırpma yüksek: erkekte fazla parça
-/// var); sonra erkek üçgenlerinden kadın kemiğinin bittiği uçtan öteye düşen ve kadın yüzeyine 3 mm'den
-/// uzak olanlar alınır. `distal`: eksik uç distal mi (humerus) yoksa proksimal mi (radius, ulna).
-/// Dönen: eksik ucu temsil eden parça (yaklaşık) ve rapor satırı.
-pub fn fill_gap(male: &ObjPart, female: &ObjPart, distal: bool) -> (ObjPart, String) {
-    use crate::icp::{icp_from, Grid, IcpOptions};
-    let m = sample(&[male], 30_000);
+/// BoneHub'da humerus, radius ve ulna eksenel düzlemde dairesel görüş alanıyla kesik (`bonehub::FOV_*`):
+/// eksik olan kemiğin ucu değil, dairenin dışına taşan dilimidir. Bağışçı (tam kemik) kadının elimizdeki
+/// kısmına ICP ile oturtulur; bağışçıdan görüş alanı dışına taşan üçgenler alınır. Bindirme payı:
+/// köşelerinden biri sınırın 3 mm içinden ötedeyse üçgen alınır. Kadının düz kesik yüzü (kapak) silinmez,
+/// bağışçı kemiğin içinde kalır: silinince seyrek bağışçı üçgenleri (sadeleştirilmiş erkek model) arada
+/// delik bırakıyordu (12 Ara 2026, ekran görüntüsü).
+///
+/// `missing_distal`: başlangıç hizası için sağlam uç; humerusta baş (proksimal) sağlam, ön kolda bilek.
+/// `outside(p, margin)`: yerleştirilmiş çerçevedeki nokta görüş alanının dışında mı.
+/// Dönen: doldurma parçası ve rapor satırı.
+pub fn fill_outside(
+    donor: &ObjPart,
+    female: &ObjPart,
+    missing_distal: bool,
+    with_scale: bool,
+    outside: &dyn Fn(V3, f64) -> bool,
+) -> (ObjPart, String) {
+    use crate::icp::{icp_from, IcpOptions};
+    let m = sample(&[donor], 30_000);
     let fpts = sample(&[female], 200_000);
     // Eksenler aşağı (proksimal -> distal: kollar sarkık ya da yana açık, distal daha aşağıda).
     let down = |a: V3| if a[1] > 0.0 { mul(a, -1.0) } else { a };
     let (cm, am) = pca(&m);
     let (cf, af) = pca(&fpts);
     let (am, af) = (down(am[0]), down(af[0]));
-    // Başlangıç: eksenleri çakıştır, kadının dolu ucunu hizala (merkezler eksik uç yüzünden kayık).
     let span = |pts: &[V3], c: V3, a: V3| {
         pts.iter()
             .map(|q| dot(sub(*q, c), a))
@@ -526,99 +537,41 @@ pub fn fill_gap(male: &ObjPart, female: &ObjPart, distal: bool) -> (ObjPart, Str
     };
     let (m0, m1) = span(&m, cm, am);
     let (f0, f1) = span(&fpts, cf, af);
+    // Başlangıç: eksenleri çakıştır, sağlam uçları hizala.
     let r = rot_between(am, af);
-    // Dolu uç: humerusta proksimal (baş), radius/ulna'da distal.
-    let (m_end, f_end) = if distal {
+    let (m_end, f_end) = if missing_distal {
         (add(cm, mul(am, m0)), add(cf, mul(af, f0)))
     } else {
         (add(cm, mul(am, m1)), add(cf, mul(af, f1)))
     };
     let mut init = about(m_end, r);
     init.trans = add(init.trans, sub(f_end, m_end));
+    // Hedef yalnız görüş alanı içindeki kadın noktaları (kapak yüzü bağışçının yüzeyi değil).
+    let inside: Vec<V3> = fpts.into_iter().filter(|p| !outside(*p, 0.0015)).collect();
     let fit = icp_from(
         &m,
-        fpts.clone(),
+        inside,
         IcpOptions {
             iterations: 200,
+            // Bağışçının görüş alanı dışındaki kısmının karşılığı yok: kırp.
             trim: 0.35,
-            with_scale: false, // kısmi kemikte ölçek çöküyor (radius 0,77-0,91); ötekilerde ~1,00 çıktı
+            with_scale,
             max_dist: 0.04,
             cell: 0.004,
         },
         init,
     );
     let t = fit.transform;
-    let grid = Grid::new(fpts.clone(), 0.004);
-    // Kadın kemiğinin eksik uç tarafındaki son noktası (eksen boyunca).
-    let edge = if distal { f1 } else { f0 };
-    let mut pos: Vec<V3> = male
+    let pos: Vec<V3> = donor
         .positions
         .iter()
         .map(|p| t.apply(p.map(f64::from)))
         .collect();
-    // Kesik uca oturt: ince uzun kemikte ICP gövdeye tutunup ekseni hafif yatırabiliyor, uzatılan uç
-    // santimlerce kayıyordu (sağ radius başı 2-5 cm önde, 7 Ara 2026). Kesik uçtaki 1 cm'lik dilimde
-    // kadın ve erkek kesitlerinin merkezlerini çakıştır.
-    let slab = |pts: &[V3]| -> Option<V3> {
-        let s: Vec<V3> = pts
-            .iter()
-            .copied()
-            .filter(|p| {
-                let a = dot(sub(*p, cf), af);
-                if distal {
-                    (edge - 0.025..=edge - 0.002).contains(&a)
-                } else {
-                    (edge + 0.002..=edge + 0.025).contains(&a)
-                }
-            })
-            .collect();
-        (s.len() >= 4).then(|| {
-            s.iter()
-                .fold([0.0; 3], |acc, p| add(acc, mul(*p, 1.0 / s.len() as f64)))
-        })
-    };
-    // Eğim: ICP ince gövdede ekseni yatırabiliyor; kesik uç hizalı olsa bile uzatılan baş yana kaçar
-    // (sağ radius başı 2-5 cm önde, kesitler çakışık: kaydırma 0). Erkek ekseni kesik uç merkezi
-    // etrafında kadın eksenine döndürülür.
-    let mut tilt = 0.0;
-    if let Some(cme) = slab(&pos) {
-        let mut ax = pca(&pos).1[0];
-        if dot(ax, af) < 0.0 {
-            ax = mul(ax, -1.0);
-        }
-        tilt = dot(ax, af).clamp(-1.0, 1.0).acos().to_degrees();
-        let r = rot_between(ax, af);
-        let fix = about(cme, r);
-        for p in &mut pos {
-            *p = fix.apply(*p);
-        }
-    }
-    let mut snap = 0.0;
-    if let (Some(cfe), Some(cme)) = (slab(&fpts), slab(&pos)) {
-        let d = sub(cfe, cme);
-        // Yalnız eksene dik kayma düzeltilir (eksen boyunca uzunluk farkı erkek/kadın farkıdır).
-        let d = sub(d, mul(af, dot(d, af)));
-        snap = dot(d, d).sqrt();
-        for p in &mut pos {
-            *p = add(*p, d);
-        }
-    }
-    let keep_v: Vec<bool> = pos
-        .iter()
-        .map(|p| {
-            let along = dot(sub(*p, cf), af);
-            let beyond = if distal {
-                along > edge - 0.005
-            } else {
-                along < edge + 0.005
-            };
-            beyond && grid.nearest(*p, 0.003).is_none()
-        })
-        .collect();
+    let keep_v: Vec<bool> = pos.iter().map(|p| outside(*p, 0.003)).collect();
     let mut out = ObjPart::default();
     let mut remap = vec![u32::MAX; pos.len()];
-    for tri in male.indices.as_chunks::<3>().0 {
-        if !tri.iter().all(|&i| keep_v[i as usize]) {
+    for tri in donor.indices.as_chunks::<3>().0 {
+        if !tri.iter().any(|&i| keep_v[i as usize]) {
             continue;
         }
         for &i in tri {
@@ -630,13 +583,13 @@ pub fn fill_gap(male: &ObjPart, female: &ObjPart, distal: bool) -> (ObjPart, Str
         }
     }
     let report = format!(
-        "kadın {:.0} mm / erkek {:.0} mm boy, rms {:.2} mm, eğim düzeltme {:.1}°, uca oturtma {:.1} mm, {} üçgen",
+        "kadın {:.0} mm / bağışçı {:.0} mm boy, rms {:.2} mm, ölçek {:.3}, {} üçgen ({:.0}% bağışçı)",
         (f1 - f0) * 1000.0,
         (m1 - m0) * 1000.0,
         fit.rms * 1000.0,
-        tilt,
-        snap * 1000.0,
-        out.triangles()
+        t.scale,
+        out.triangles(),
+        100.0 * out.triangles() as f64 / donor.triangles().max(1) as f64
     );
     (out, report)
 }

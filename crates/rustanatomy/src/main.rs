@@ -486,6 +486,16 @@ fn side_panel(
                                 "approximate: adapted from the male model"
                             },
                         );
+                    } else if fma.starts_with("DONOR:") {
+                        // `DONOR:` anahtarı: başka bir kadının taramasından uyarlandı (ör. Utah humerusu).
+                        ui.colored_label(
+                            egui::Color32::from_rgb(230, 180, 80),
+                            if tr {
+                                "yaklaşık: başka bir kadının taramasından uyarlandı"
+                            } else {
+                                "approximate: adapted from another woman's scan"
+                            },
+                        );
                     }
                     if let Some(p) = parts.0.get(&fma) {
                         if let Some(s) = System::from_stem(&p.system) {

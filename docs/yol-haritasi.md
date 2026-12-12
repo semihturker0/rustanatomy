@@ -109,8 +109,11 @@ Açık lisanslı tam kadın iskelet + kas seti yok (araştırma: docs/veri-kayna
   listeler). Gerekirse yumuşak deformasyon (eklem çevresinde dönüşüm karışımı).
 - **Dizde çift yüzey:** HRA diz dosyasının kondil/kıkırdak/entez yamaları VHF femurunun üstünde (~2-3 mm) yer yer
   çift görünüyor. Seçenek: VHF kıkırdağı varken HRA yamalarını gizlemek ya da VHF femuruna izdüşürmek.
-- **Dirsek dolgusu:** erkekten gelen distal humerus / proksimal radius-ulna ile BoneHub'ın kesik ucu arasında yer
-  yer ~1 cm boşluk ya da düz kesik kenar (özellikle sağ ulna: BoneHub'da 151 mm, erkekte 255 mm).
+- **Dirsek dolgusu (12 Ara 2026'da yeniden yapıldı):** eksik olan uç değil, BT'nin dairesel görüş alanı dışına
+  taşan dilimdi (`bonehub::FOV_*`). Artık bağışçı kemiğin yalnız görüş alanı dışına düşen kısmı alınıyor (3 mm
+  bindirmeyle; kesik yüz bağışçının içinde kalıyor). Humerus: Utah kadın humerusu (`DONOR:`, rms 1,1-1,4 mm,
+  ölçek 0,97-1,00); radius/ulna: hâlâ erkek model (`MALE:`, rms 1,1-3,7 mm). Ekran görüntüsüyle doğrulandı. Kalan:
+  bağışçı parçanın sınırında tırtıklı birleşme çizgisi; ön kol için kadın kaynağı NLM renkli kesitleri olabilir.
 - **Kafatası konumu:** C2 ile taşınıyor; baş derisine göre birkaç mm yana kaymış görünüyor (ölçülmedi); beyin
   kutusu kafatası kutusuna tam sığmıyor (beyin sapı olabilir, doğrulanmadı).
 - **Ayak parmakları** deriden hafif taşıyor (BoneHub ayakları da BT'deki aşağı bükülü duruşta).

@@ -159,7 +159,7 @@ Açık lisanslı (yeniden dağıtılabilir) tam kadın iskelet + kas seti buluna
 `data/raw/bonehub-female/<BÖLGE>/<KEMİK>.stl` (143 dosya, 290 MB; `scripts/fetch-data.sh`, sürüm sabit). Okuyucu `bonehub.rs`.
 - Binary STL (Rhino), mm, **LPS** (+X sol, +Y arka, +Z yukarı); Andreassen setiyle aynı BT (z aralıkları aynı).
 - 6 lomber omur (L6) gerçek: README ve HRA diskleri (24 disk, C2-C3'ten L6-S1'e) doğruluyor.
-- Kaynakta eksik: dirsek (distal humerus, proksimal radius/ulna; BT görüş alanı dışında), hyoid, kostal kıkırdak;
+- Kaynakta eksik: dirsek bölgesi (BT'nin dairesel görüş alanı dışına taşan dilim; humerus, radius, ulna, bkz. 3.7), hyoid, kostal kıkırdak;
   kafatası 2 parça (kafatası+maksilla, mandibula); parmak falanksları parmak başına tek parça; sakrum koksiksi içerir.
 - HRA gövdesi BT'ye göre yukarı doğru artan duruş farkıyla modellenmiş: pelvise hizalıyken HRA diskleri omurlardan
   bel 1-3, sırt 2-7, boyun 10-15 mm, sternum 13-17 mm uzakta. Bu yüzden omur başına hizalama (çevredeki 4 disk):
@@ -280,7 +280,7 @@ hibeler; 3. turda engellenen siteler `veri-erisim-mcp` aracıyla API'ler üzerin
 
 Hepsi `scripts/fetch-data.sh` ile, sürüm sabit, özet kontrollü (`check`).
 
-**Kadının tam BT'si** (`data/raw/bonehub-female/ct/02_Female.nii.gz`, BoneHub, CC BY 4.0, 3.5 ile aynı sürüm `9cdfccf`)
+**Kadının tam BT'si** (`data/raw/bonehub-female-ct/02_Female.nii.gz`; kemik STL klasöründen ayrı, çünkü `bonehub::read_dir` oradaki her klasörü bölge sayar, BoneHub, CC BY 4.0, 3.5 ile aynı sürüm `9cdfccf`)
 - SHA-256 `638c569c…d979`; sabit sürümdeki ve `main`'deki LFS özetiyle aynı.
 - NIfTI-1, uint16 (veri türü 512), 673 x 670 x 1727 voksel, 0,723 x 0,723 x 1,0 mm, slope 1 / intercept 0
   (HU'ya dönüşüm doğrulanmadı), qform ve sform tanımlı. Kapsam 486 x 484 x 1727 mm: baştan ayağa, ama **yatay görüş
@@ -309,3 +309,29 @@ Hepsi `scripts/fetch-data.sh` ile, sürüm sabit, özet kontrollü (`check`).
 **İndirilemeyenler:** Mendeley pelvik taban modeli (`10.17632/75vnsc24wk.1`, CC BY 4.0, DataCite'tan okundu)
 tarayıcı dışı indirmeye 403 veriyor; Andreassen indirme bağlantıları Cloudflare doğrulamasına takılıyor
 (`cf-mitigated: challenge`). İkisi elle indirilecek.
+
+**Dirsek: BT görüş alanı ölçümü (12 Ara 2026).** BoneHub'daki kol kemiklerinin "eksiği" uç değil, eksenel
+düzlemde dairesel görüş alanının dışına taşan dilim. BT görüntüsünden (1150/1230/1300. kesitler, dolgu değeri 0'ın
+sınırına daire uydurma) merkez (245,45; 239,7) mm, yarıçap 239,4 mm (LPS). Yalnız sağ/sol humerus, radius, ulna bu
+daireye değiyor (en uzak köşe 239,3-239,5 mm); başka kemik 8 mm'den fazla yaklaşmıyor. Kullanım: `bonehub::FOV_*`,
+`arm::fill_outside`.
+
+**Andreassen hizalı kriyosekşın DICOM'u** (`data/raw/vhf-cryo/aligned-cryosection-dicom.zip`, kullanıcı elle indirdi
+12 Ara 2026; README birebir okundu: CC BY 4.0). 3533 kesit, 8 bit **gri** (MONOCHROME2), 666 x 434 piksel,
+0,666 mm piksel, 0,333 mm kesit aralığı, JPEG 2000 (aktarım sözdizimi 1.2.840.10008.1.2.4.90; saf Rust
+`hayro-jpeg2000` ile çözüldü). Kapsam 0-1176 mm: **ayaktan karın ortasına** (300. kesit ayak, 1800 baldır, 3400
+karın); kollar görüntü kenarında kesik. Üst gövde ve renk için uygun değil; karın duvarı (G2) için kısmen.
+
+**NLM Visible Human kadın renkli kesitleri** (`https://data.lhncbc.nlm.nih.gov/public/Visible-Human/Female-Images/`,
+NLM Terms and Conditions, bkz. 3.6). `PNG_format/<bölge>/avfNNNN{a,b,c}.png`: 2048 x 1216 RGB, 0,33 mm aralık;
+bölgeler head (855), thorax (681), abdomen (1434), pelvis (753), thighs (1794), legs (1589) dosya (bölgeler örtüşüyor).
+Numara başın tepesinden (1001) ayağa (2730). İki örnek indirildi (`data/raw/nlm-vhf/ornek/`, ~3,4 MB): omuz (1300)
+ve göğüs (1460) hizasında kollar kadrajın tamamen içinde, kaslar yağ katmanlarıyla ayrılıyor. Kadın üst gövde
+kasları, dirsek, hyoid, kostal kıkırdak ve gerçek doku rengi için **aynı kadından** tek kaynak. BT'ye hizalama ve
+segmentasyon bizim işimiz (Andreassen alt beden için yapmış).
+
+**Kadın pelvik taban SSM** (Mendeley `10.17632/75vnsc24wk.1`, CC BY 4.0, DataCite'tan okundu; kullanıcı indirdi):
+`data/raw/pelvic-floor-ssm/`, 4 ortalama VTK (48 kadın MR'ından) + PC skorları; SHA-256'lar Mendeley API'siyle aynı.
+
+**NIH 3D iskeleti** (`3DPX-016838`, "Licensing: CC-BY"; kullanıcı indirdi): `data/raw/nih3d-skeleton/`
+(glb/stl/obj/blend). Kaynak BT ve cinsiyet hâlâ bilinmiyor; kullanılmadı.

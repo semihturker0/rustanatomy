@@ -38,6 +38,9 @@ const ZIP: &str = "isa_BP3D_4.0_obj_99.zip";
 
 /// Sistem (= bir .glb) başına üçgen bütçesi. Eski telefonda tek sistem akıcı dönebilsin diye.
 /// Görüntüleyicide (Faz 2) göz kararı ve kare hızıyla ayarlanacak.
+/// Dirsek doldurma için seçilen Utah kadın humerusu (docs/veri-kaynaklari.md 3.7): 57 y, 168 cm, 85,5 kg,
+/// patoloji kaydı yok, kadavra; sağ ve sol aynı kişiden. Dosyalar `utah-shoulder/stl/<ad>_{L,R}.stl`.
+const UTAH_HUMERUS: &str = "paired_humerus_026_F_57";
 const TRI_BUDGET: usize = 500_000;
 /// Bu kadar ya da daha az üçgenli parça sadeleştirilmez (küçük sinirler, kemikçikler yok olmasın).
 const MIN_TRIS: usize = 64;
@@ -408,7 +411,7 @@ fn main() -> Result<()> {
                     min,
                     max,
                     ontology: n.ontology.clone(),
-                    approx: key.starts_with("MALE:"),
+                    approx: key.starts_with("MALE:") || key.starts_with("DONOR:"),
                 });
             }
         }
@@ -531,49 +534,67 @@ fn add_bonehub<'m>(
             d[d.len() / 10]
         );
     }
-    // Dirsek: eksik distal humerus / proksimal radius-ulna erkek kemiğinden (yaklaşık, `MALE:` anahtarı).
+    // Dirsek: BT'nin dairesel görüş alanı humerus, radius ve ulnayı yandan kesiyor (`bonehub::FOV_*`).
+    // Görüş alanı dışında kalan dilim bir bağışçıdan doldurulur (`arm::fill_outside`); kadının düz kesik
+    // yüzü bağışçının içinde kalır. Humerus: başka bir kadının tam humerusu (Utah, `DONOR:`); radius/ulna: açık
+    // kadın kaynağı yok, erkek model (`MALE:`). İkisi de yaklaşık.
+    let utah = dir.join("../utah-shoulder/stl");
     let mut placed = placed;
-    for (side, s, side_word) in [("LEFT", "left", "Left"), ("RIGHT", "right", "Right")] {
-        for (bone, male_fma, distal, what) in [
-            (
-                "HUMERUS",
-                if s == "left" { "FMA23131" } else { "FMA23130" },
-                true,
-                "distal humerus",
-            ),
-            (
-                "RADIUS",
-                if s == "left" { "FMA23465" } else { "FMA23464" },
-                false,
-                "proximal radius",
-            ),
-            (
-                "ULNA",
-                if s == "left" { "FMA23468" } else { "FMA23467" },
-                false,
-                "proximal ulna",
-            ),
+    for (side, s, side_word, u) in [
+        ("LEFT", "left", "Left", "L"),
+        ("RIGHT", "right", "Right", "R"),
+    ] {
+        let donor_humerus = {
+            let f = utah.join(format!("{UTAH_HUMERUS}_{u}.stl"));
+            let bytes = fs::read(&f).with_context(|| {
+                format!("{} yok (scripts/fetch-data.sh)", f.display())
+            })?;
+            let mut part = stl::parse(&format!("{UTAH_HUMERUS}_{u}"), &bytes)?;
+            (part.positions, part.indices) = simplify::weld(&part.positions, &part.indices);
+            part
+        };
+        for (bone, what) in [
+            ("HUMERUS", "humerus"),
+            ("RADIUS", "radius"),
+            ("ULNA", "ulna"),
         ] {
-            let Some(m) = male(male_fma) else {
-                bail!("erkek modelde yok: {male_fma}");
-            };
-            let f = placed
+            let i = placed
                 .iter()
-                .find(|p| p.key == format!("BH:{bone}_{side}"))
+                .position(|p| p.key == format!("BH:{bone}_{side}"))
                 .with_context(|| format!("BoneHub'da yok: {bone}_{side}"))?;
-            let (mut part, rep) = arm::fill_gap(m, &f.part, distal);
+            let to_raw = placed[i].from_raw.context("BoneHub dönüşümü yok")?.inverse();
+            let outside = |p: icp::V3, margin: f64| bonehub::outside_fov(to_raw.apply(p), margin);
+            let (prefix, donor, missing_distal, with_scale, origin) = match bone {
+                "HUMERUS" => ("DONOR", &donor_humerus, true, true, "another woman's scan"),
+                _ => {
+                    let fma = match (bone, s) {
+                        ("RADIUS", "left") => "FMA23465",
+                        ("RADIUS", _) => "FMA23464",
+                        (_, "left") => "FMA23468",
+                        _ => "FMA23467",
+                    };
+                    let m = male(fma).with_context(|| format!("erkek modelde yok: {fma}"))?;
+                    // Kısmi kemikte ölçek çöküyor (radius 0,77-0,91, 7 Ara 2026): ölçeksiz.
+                    ("MALE", m, false, false, "male model")
+                }
+            };
+            let (mut part, rep) =
+                arm::fill_outside(donor, &placed[i].part, missing_distal, with_scale, &outside);
             println!("dirsek {side_word} {what}: {rep}");
             if part.indices.is_empty() {
                 continue;
             }
-            let key = format!("MALE:{}_{}", what.replace(' ', "_"), side);
-            part.file_id = key.trim_start_matches("MALE:").to_owned();
+            let key = format!("{prefix}:{what}_outside_ct_{side}");
+            part.file_id = key.split_once(':').unwrap().1.to_owned();
             part.concept = Some(key.clone());
             placed.push(bonehub::Placed {
                 key,
-                name: format!("{s} {what} (approximate, adapted from male model)"),
+                name: format!(
+                    "{s} {what}, part outside the CT field (approximate, adapted from {origin})"
+                ),
                 group: format!("BH:UPPER_EXTREMITY_{side}"),
                 part,
+                from_raw: None,
             });
         }
     }
@@ -1017,7 +1038,8 @@ struct PartJson {
     /// Kaynağın ontoloji kimliği (HRA: FMA ya da UBERON); BodyParts3D'te anahtar zaten FMA.
     #[serde(skip_serializing_if = "Option::is_none")]
     ontology: Option<String>,
-    /// Erkek modelden uyarlandı (yaklaşık; anahtar `MALE:` ile başlar). Yalnız true iken yazılır.
+    /// Erkek modelden (`MALE:`) ya da başka bir kadından (`DONOR:`) uyarlandı (yaklaşık). Yalnız true
+    /// iken yazılır.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     approx: bool,
 }

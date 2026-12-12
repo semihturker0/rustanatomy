@@ -4,7 +4,7 @@
 # - Human Reference Atlas kadın seti (~330 MB), CC BY 4.0 -> data/raw/hra-female/
 # - Andreassen vd. 2023 VHF alt ekstremite (~88 MB), CC BY 4.0 -> data/raw/vhf-legs/ (elle; aşağıya bkz.)
 # - BoneHub Visible Human kadın tam iskelet (~290 MB), CC BY 4.0 -> data/raw/bonehub-female/
-#   ve kadının tam BT'si (~501 MB) -> data/raw/bonehub-female/ct/
+#   ve kadının tam BT'si (~501 MB) -> data/raw/bonehub-female-ct/
 # - BodyParts3D Japonca ad listeleri (en/kanji/kana), CC BY 4.0 -> data/raw/bodyparts3d/
 # - Utah omuz ve humerus modelleri v1.11 (~1,06 GB), CC BY 4.0 -> data/raw/utah-shoulder/
 # Lisans ve atıflar: docs/lisans-atif.md
@@ -151,12 +151,12 @@ check() {
 
 # Kadının tam BT'si (BoneHub, aynı sabit sürüm; CC BY 4.0, ~501 MB). Andreassen vd.'nin hizalı BT'sinden.
 # 673x670x1727 voksel, 0,72x0,72x1 mm; yatay görüş alanı 486 mm (kollar dışarıda). Bkz. docs/veri-kaynaklari.md 3.7.
-CT="$ROOT/bonehub-female/ct/02_Female.nii.gz"
+CT="$ROOT/bonehub-female-ct/02_Female.nii.gz"
 if [[ -s "$CT" ]]; then
-  echo "var: bonehub-female/ct/02_Female.nii.gz"
+  echo "var: bonehub-female-ct/02_Female.nii.gz"
 else
   mkdir -p "$(dirname "$CT")"
-  echo "+ curl bonehub-female/ct/02_Female.nii.gz"
+  echo "+ curl bonehub-female-ct/02_Female.nii.gz"
   curl -fL --retry 3 -o "$CT.part" "$BONEHUB/resolve/$BONEHUB_REV/visible_human_3d_models/CT/Image/02_Female.nii.gz"
   mv "$CT.part" "$CT"
 fi
@@ -174,6 +174,12 @@ check "$ROOT/bodyparts3d/partof_parts_list.txt" sha256 dd29cceba270ffaa5d5f53003
 fetch "$ROOT/utah-shoulder" "https://zenodo.org/records/19077748/files" database_v1.11.zip README_v1.11.pdf
 check "$ROOT/utah-shoulder/database_v1.11.zip" md5 fd87208ea7484b27b6ce0ebfba6711fb
 check "$ROOT/utah-shoulder/README_v1.11.pdf" md5 445ba26b9ec5065d24d893d0395e000a
+# Dirsek doldurmada kullanılan kadın humerusları (anatomy-prep `UTAH_HUMERUS`) ve demografi tabloları.
+mkdir -p "$ROOT/utah-shoulder/stl" "$ROOT/utah-shoulder/csv"
+unzip -o -q -j "$ROOT/utah-shoulder/database_v1.11.zip" \
+  "paired_humeri_STLs/paired_humerus_026_F_57_L.stl" "paired_humeri_STLs/paired_humerus_026_F_57_R.stl" \
+  -d "$ROOT/utah-shoulder/stl"
+unzip -o -q -j "$ROOT/utah-shoulder/database_v1.11.zip" "*.csv" -d "$ROOT/utah-shoulder/csv"
 
 echo
 echo "Bitti: $ROOT"

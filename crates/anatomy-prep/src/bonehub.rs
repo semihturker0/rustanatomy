@@ -6,6 +6,7 @@
 //! - Andreassen VHF bacak setiyle aynı BT'den: z aralıkları birebir aynı, x/y yönü ters + sabit öteleme.
 //! - Taraf dosya adının sonunda: `_LEFT` / `_RIGHT`; omurga, sternum, kafatası tek.
 
+use crate::icp::{Similarity, V3};
 use crate::obj::ObjPart;
 use crate::{simplify, stl};
 use anyhow::{bail, Context, Result};
@@ -92,6 +93,21 @@ pub const LEVELS: [(&str, &str); 24] = [
     ("VERTEBRA_L6", "sixth lumbar vertebra"),
 ];
 
+/// Kaynak BT'nin dairesel görüş alanı (LPS mm, eksenel düzlemde). BT görüntüsünün kendisinden ölçüldü
+/// (`ct/02_Female.nii.gz`, 1150/1230/1300. kesitlerde dolgu sınırına daire uydurma; üçünde aynı, 12 Ara
+/// 2026). Dışı BT'de yok: kolu kesen yüzey budur. Yalnız humerus, radius ve ulna (sağ/sol) bu daireye
+/// değer (en uzak köşeleri 239,3-239,5 mm); başka hiçbir kemik 8 mm'den fazla yaklaşmaz.
+pub const FOV_CENTER_MM: [f64; 2] = [245.45, 239.7];
+pub const FOV_RADIUS_MM: f64 = 239.4;
+
+/// Ham (taşınmamış) BoneHub noktası görüş alanının dışında mı (sınırdan `margin_m` metre içeriden
+/// başlayarak)? Ham çerçeve: `read_dir`'in glTF eksenleri, x = LPS x / 1000, z = -LPS y / 1000.
+pub fn outside_fov(raw: V3, margin_m: f64) -> bool {
+    let x = raw[0] * 1000.0 - FOV_CENTER_MM[0];
+    let y = -raw[2] * 1000.0 - FOV_CENTER_MM[1];
+    x.hypot(y) > FOV_RADIUS_MM - margin_m * 1000.0
+}
+
 /// Kadın bedenine giren BoneHub kemiği.
 pub struct Placed {
     /// `BH:<dosya adı>`
@@ -100,6 +116,8 @@ pub struct Placed {
     /// Üst yapı grubu anahtarı, ör. `BH:SPINAL_COLUMN`.
     pub group: String,
     pub part: ObjPart,
+    /// Ham BoneHub çerçevesinden (BT) yerleştirilmiş konuma dönüşüm. BoneHub dışı parçalarda `None`.
+    pub from_raw: Option<Similarity>,
 }
 
 /// Bacak kemikleri (Andreassen setinden geliyor) ve pelvis/sakrum (HRA'dan) BoneHub'dan alınmaz.
@@ -497,6 +515,7 @@ pub fn place<'a>(
             name: display_name(&b.name),
             group: format!("BH:{}", b.region),
             part,
+            from_raw: Some(t),
         });
     }
     Ok(out)
@@ -528,5 +547,18 @@ mod tests {
         assert_eq!(display_name("METATARSAL_5_RIGHT"), "right fifth metatarsal");
         assert_eq!(display_name("CLAVICLE_LEFT"), "left clavicle");
         assert!(skipped("FEMUR_LEFT") && skipped("SACRUM") && !skipped("TALUS_LEFT"));
+    }
+
+    /// Ham çerçeve: x = LPS x / 1000, z = -LPS y / 1000. Daire merkezi içeride, R + 1 mm dışarıda.
+    #[test]
+    fn fov_circle_in_raw_frame() {
+        let raw = |x_mm: f64, y_mm: f64| [x_mm / 1000.0, 1.2, -y_mm / 1000.0];
+        let [cx, cy] = FOV_CENTER_MM;
+        assert!(!outside_fov(raw(cx, cy), 0.0));
+        assert!(outside_fov(raw(cx + FOV_RADIUS_MM + 1.0, cy), 0.0));
+        assert!(outside_fov(raw(cx, cy - FOV_RADIUS_MM - 1.0), 0.0));
+        // Sınırın 0,5 mm içi: payla dışarıda, paysız içeride.
+        assert!(!outside_fov(raw(cx - FOV_RADIUS_MM + 0.5, cy), 0.0));
+        assert!(outside_fov(raw(cx - FOV_RADIUS_MM + 0.5, cy), 0.001));
     }
 }
