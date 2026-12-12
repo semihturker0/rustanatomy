@@ -159,7 +159,8 @@ Açık lisanslı (yeniden dağıtılabilir) tam kadın iskelet + kas seti buluna
 `data/raw/bonehub-female/<BÖLGE>/<KEMİK>.stl` (143 dosya, 290 MB; `scripts/fetch-data.sh`, sürüm sabit). Okuyucu `bonehub.rs`.
 - Binary STL (Rhino), mm, **LPS** (+X sol, +Y arka, +Z yukarı); Andreassen setiyle aynı BT (z aralıkları aynı).
 - 6 lomber omur (L6) gerçek: README ve HRA diskleri (24 disk, C2-C3'ten L6-S1'e) doğruluyor.
-- Kaynakta eksik: dirsek bölgesi (BT'nin dairesel görüş alanı dışına taşan dilim; humerus, radius, ulna, bkz. 3.7), hyoid, kostal kıkırdak;
+- Kaynakta eksik: dirsek bölgesi (BT'nin dairesel görüş alanı dışına taşan dilim; humerus, radius, ulna, bkz. 3.7), hyoid (BT'den
+  çıkarıldı, 3.7), kostal kıkırdak;
   kafatası 2 parça (kafatası+maksilla, mandibula); parmak falanksları parmak başına tek parça; sakrum koksiksi içerir.
 - HRA gövdesi BT'ye göre yukarı doğru artan duruş farkıyla modellenmiş: pelvise hizalıyken HRA diskleri omurlardan
   bel 1-3, sırt 2-7, boyun 10-15 mm, sternum 13-17 mm uzakta. Bu yüzden omur başına hizalama (çevredeki 4 disk):
@@ -286,6 +287,17 @@ Hepsi `scripts/fetch-data.sh` ile, sürüm sabit, özet kontrollü (`check`).
   (HU'ya dönüşüm doğrulanmadı), qform ve sform tanımlı. Kapsam 486 x 484 x 1727 mm: baştan ayağa, ama **yatay görüş
   alanı kolları almıyor** (BoneHub'da dirseğin eksik olmasının sebebi). Hyoid ve kostal kıkırdak alanın içinde.
 - Kişi (`CT/metadata.json`): kadın, 59 yaş, 1,57 m, 88 kg, BMI 35,7. Kaynak: Andreassen vd.'nin hizalı BT'si.
+- sform `diag(-0,7227, -0,7227, 1)`, öteleme 0: LPS mm = voksel x aralık, BoneHub STL'leriyle **aynı çerçeve**
+  (13 Ara 2026, mandibula ve C2-C5 sınırları BT'deki kemiklerle çakışıyor). Ham değer HU + 1024 gibi (hava ~0,
+  yumuşak doku ~1000-1100); doğrulanmadı, eşikler ham değer.
+- **Hyoid** (13 Ara 2026, `anatomy-prep/src/ct.rs`): C3 hizasında, mandibulanın altında net U (gövde + iki büyük
+  boynuz, eklem yerlerinde ince boşluk). Altında kireçlenmiş tiroid kıkırdağı var (z 1480-1521 mm). Ham eşik
+  1250'de hyoid tek bileşen ve tiroid kıkırdağından ayrı (1150-1300 arası ayrı kalıyor; 1300'de büyük boynuz uçları
+  kopuyor). Arama kutusu x 195-280, y 165-220, z 1505-1540 mm; kutunun kenarına değmeyen en büyük bileşen. Sonuç:
+  48 x 35 x 21 mm, voksel hacmi 1,19 cm³, yüzey (surface nets) 1,12 cm³. Uzman tarafından doğrulanmadı.
+  Bir büyük boynuzun ucunda küçük ayrı adacık (eşik 1300'de ayrı bileşen): boynuz ucu tüberkülü ya da triticeous
+  kıkırdak olabilir, doğrulanmadı. Yerinde görünüm: gövde epiglotun önünde, HRA tiroidinin üst boynuzları büyük
+  boynuz uçlarına uzanıyor (ekran görüntüsüyle bakıldı).
 
 **BodyParts3D Japonca ad listeleri** (`isa_parts_list.txt`, `partof_parts_list.txt`; CC BY 4.0, DBCLS lisans sayfası
 `https://dbarchive.biosciencedbc.jp/jp/bodyparts3d/lic.html`)
@@ -329,6 +341,10 @@ Numara başın tepesinden (1001) ayağa (2730). İki örnek indirildi (`data/raw
 ve göğüs (1460) hizasında kollar kadrajın tamamen içinde, kaslar yağ katmanlarıyla ayrılıyor. Kadın üst gövde
 kasları, dirsek, hyoid, kostal kıkırdak ve gerçek doku rengi için **aynı kadından** tek kaynak. BT'ye hizalama ve
 segmentasyon bizim işimiz (Andreassen alt beden için yapmış).
+- 13 Ara 2026: head, thorax, abdomen indirildi (`data/raw/nlm-vhf/PNG_format/<bölge>/`, 2970 dosya, 9,2 GB;
+  `NLM_VHF=1 scripts/fetch-data.sh`). NLM özet değeri yayımlamıyor; tamlık dosya sayısı ve PNG başlığıyla denetlendi.
+  abdomen `avf1492b`-`avf1497b` arası 16 dosya sunucuda birbirinin aynısı 7 KB'lık PNG (boş kesit olmalı,
+  doğrulanmadı; kaynakta eksik).
 
 **Kadın pelvik taban SSM** (Mendeley `10.17632/75vnsc24wk.1`, CC BY 4.0, DataCite'tan okundu; kullanıcı indirdi):
 `data/raw/pelvic-floor-ssm/`, 4 ortalama VTK (48 kadın MR'ından) + PC skorları; SHA-256'lar Mendeley API'siyle aynı.

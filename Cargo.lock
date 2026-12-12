@@ -144,6 +144,7 @@ version = "0.1.0"
 dependencies = [
  "anatomy-core",
  "anyhow",
+ "flate2",
  "gltf-json",
  "serde",
  "serde_json",

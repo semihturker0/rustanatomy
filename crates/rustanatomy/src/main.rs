@@ -496,6 +496,13 @@ fn side_panel(
                                 "approximate: adapted from another woman's scan"
                             },
                         );
+                    } else if fma.starts_with("CT:") {
+                        // `CT:` anahtarı: aynı kadının BT'sinden bu projede segmente edildi (ör. hyoid).
+                        ui.small(if tr {
+                            "kaynak: bu kadının BT'sinden çıkarıldı"
+                        } else {
+                            "source: segmented from this woman's CT"
+                        });
                     }
                     if let Some(p) = parts.0.get(&fma) {
                         if let Some(s) = System::from_stem(&p.system) {

@@ -15,6 +15,7 @@ mod ao;
 mod arm;
 mod bonehub;
 mod bp3d;
+mod ct;
 mod glb;
 mod hra;
 mod icp;
@@ -36,11 +37,14 @@ use std::path::{Path, PathBuf};
 
 const ZIP: &str = "isa_BP3D_4.0_obj_99.zip";
 
-/// Sistem (= bir .glb) başına üçgen bütçesi. Eski telefonda tek sistem akıcı dönebilsin diye.
-/// Görüntüleyicide (Faz 2) göz kararı ve kare hızıyla ayarlanacak.
 /// Dirsek doldurma için seçilen Utah kadın humerusu (docs/veri-kaynaklari.md 3.7): 57 y, 168 cm, 85,5 kg,
 /// patoloji kaydı yok, kadavra; sağ ve sol aynı kişiden. Dosyalar `utah-shoulder/stl/<ad>_{L,R}.stl`.
 const UTAH_HUMERUS: &str = "paired_humerus_026_F_57";
+/// Kadının tam BT'si (BoneHub; `ct.rs`), `bonehub-female`'in yanında.
+const FEMALE_CT: &str = "bonehub-female-ct/02_Female.nii.gz";
+
+/// Sistem (= bir .glb) başına üçgen bütçesi. Eski telefonda tek sistem akıcı dönebilsin diye.
+/// Görüntüleyicide (Faz 2) göz kararı ve kare hızıyla ayarlanacak.
 const TRI_BUDGET: usize = 500_000;
 /// Bu kadar ya da daha az üçgenli parça sadeleştirilmez (küçük sinirler, kemikçikler yok olmasın).
 const MIN_TRIS: usize = 64;
@@ -329,6 +333,7 @@ fn main() -> Result<()> {
         // BoneHub önce: ayaklar için HRA tibia/fibula'ya hizalanır (VHF adımı onları HRA'dan çıkarır).
         let bh_dir = raw_root.join("bonehub-female");
         let with_bonehub = bh_dir.exists();
+        let mut ct_hyoid = false;
         if with_bonehub {
             let male_bone = |fma: &str| -> Option<&ObjPart> {
                 groups
@@ -336,7 +341,7 @@ fn main() -> Result<()> {
                     .and_then(|g| g.get(fma))
                     .and_then(|v| v.first().copied())
             };
-            add_bonehub(&bh_dir, &mut nodes, &mut systems_of, &male_bone)?;
+            ct_hyoid = add_bonehub(&bh_dir, &mut nodes, &mut systems_of, &male_bone)?;
         } else {
             eprintln!(
                 "uyarı: {} yok, kadın üst gövde iskeleti atlandı (scripts/fetch-data.sh)",
@@ -360,7 +365,7 @@ fn main() -> Result<()> {
                     .or_else(|| data.partof.names.get(fma))
                     .cloned()
             };
-            add_male_adapted(&groups, &name_of, &mut nodes, &mut systems_of)?;
+            add_male_adapted(&groups, &name_of, ct_hyoid, &mut nodes, &mut systems_of)?;
         }
         let info: BTreeMap<&str, &hra::HraNode> =
             nodes.iter().map(|n| (n.key.as_str(), n)).collect();
@@ -458,7 +463,7 @@ fn add_bonehub<'m>(
     nodes: &mut Vec<hra::HraNode>,
     systems: &mut BTreeMap<String, System>,
     male: &dyn Fn(&str) -> Option<&'m ObjPart>,
-) -> Result<()> {
+) -> Result<bool> {
     let start = std::time::Instant::now();
     let bones = bonehub::read_dir(dir)?;
     let placed = {
@@ -546,9 +551,8 @@ fn add_bonehub<'m>(
     ] {
         let donor_humerus = {
             let f = utah.join(format!("{UTAH_HUMERUS}_{u}.stl"));
-            let bytes = fs::read(&f).with_context(|| {
-                format!("{} yok (scripts/fetch-data.sh)", f.display())
-            })?;
+            let bytes = fs::read(&f)
+                .with_context(|| format!("{} yok (scripts/fetch-data.sh)", f.display()))?;
             let mut part = stl::parse(&format!("{UTAH_HUMERUS}_{u}"), &bytes)?;
             (part.positions, part.indices) = simplify::weld(&part.positions, &part.indices);
             part
@@ -562,7 +566,10 @@ fn add_bonehub<'m>(
                 .iter()
                 .position(|p| p.key == format!("BH:{bone}_{side}"))
                 .with_context(|| format!("BoneHub'da yok: {bone}_{side}"))?;
-            let to_raw = placed[i].from_raw.context("BoneHub dönüşümü yok")?.inverse();
+            let to_raw = placed[i]
+                .from_raw
+                .context("BoneHub dönüşümü yok")?
+                .inverse();
             let outside = |p: icp::V3, margin: f64| bonehub::outside_fov(to_raw.apply(p), margin);
             let (prefix, donor, missing_distal, with_scale, origin) = match bone {
                 "HUMERUS" => ("DONOR", &donor_humerus, true, true, "another woman's scan"),
@@ -598,6 +605,39 @@ fn add_bonehub<'m>(
             });
         }
     }
+    // Hyoid: BoneHub'da yok; aynı kadının BT'sinden segmente edilir (`ct.rs`). Boyun yapısı olduğu için
+    // C3'ün dönüşümüyle taşınır (hyoid C3 hizasında).
+    let ct_path = dir.join("..").join(FEMALE_CT);
+    let with_hyoid = ct_path.exists();
+    if with_hyoid {
+        let (pos, idx, vol) = ct::hyoid(&ct_path)?;
+        let c3 = placed
+            .iter()
+            .find(|p| p.key == "BH:VERTEBRA_C3")
+            .and_then(|p| p.from_raw)
+            .context("C3 dönüşümü yok")?;
+        let key = "CT:FMA52749".to_owned();
+        let mut part = ct::to_part("FMA52749", &pos, idx);
+        for v in &mut part.positions {
+            *v = c3.apply(v.map(f64::from)).map(|x| x as f32);
+        }
+        (part.positions, part.indices) = simplify::weld(&part.positions, &part.indices);
+        part.concept = Some(key.clone());
+        println!(
+            "hyoid (BT): {vol:.0} mm³ voksel hacmi, yüzey hacmi {:.0} mm³, {} üçgen",
+            simplify::volume(&part.positions, &part.indices) * 1e9,
+            part.triangles()
+        );
+        placed.push(bonehub::Placed {
+            key,
+            name: "hyoid bone".into(),
+            group: "BH:SKULL".into(),
+            part,
+            from_raw: None,
+        });
+    } else {
+        eprintln!("uyarı: {} yok, hyoid erkekten uyarlanır", ct_path.display());
+    }
     let mut groups = BTreeSet::new();
     for p in placed {
         if groups.insert(p.group.clone()) {
@@ -611,22 +651,24 @@ fn add_bonehub<'m>(
         }
         systems.insert(p.key.clone(), System::Skeletal);
         nodes.push(hra::HraNode {
+            ontology: p.key.strip_prefix("CT:").map(str::to_owned),
             key: p.key,
             name: p.name,
-            ontology: None,
             parent: Some(p.group),
             part: Some(p.part),
         });
     }
     println!("bonehub: bitti ({:.1} sn)", start.elapsed().as_secs_f32());
-    Ok(())
+    Ok(with_hyoid)
 }
 
 /// Adım 3b: erkek üst gövde kasları + kostal kıkırdaklar + hyoid, kadın iskeletine uyarlanır (`adapt.rs`).
+/// Hyoid yalnız kadının BT'sinden çıkarılamadıysa (`ct_hyoid` yanlışsa) erkekten gelir.
 /// Anahtar `MALE:<FMA>`, parts.json'da `approx: true`, panelde "yaklaşık".
 fn add_male_adapted(
     groups: &BTreeMap<System, BTreeMap<String, Vec<&ObjPart>>>,
     name_of: &dyn Fn(&str) -> Option<String>,
+    ct_hyoid: bool,
     nodes: &mut Vec<hra::HraNode>,
     systems: &mut BTreeMap<String, System>,
 ) -> Result<()> {
@@ -673,7 +715,9 @@ fn add_male_adapted(
                         true
                     }
                 }
-                System::Skeletal => name.contains("costal cartilage") || name == "hyoid bone",
+                System::Skeletal => {
+                    name.contains("costal cartilage") || (name == "hyoid bone" && !ct_hyoid)
+                }
                 _ => false,
             };
             if take {
@@ -1168,10 +1212,15 @@ fn terms_json(parts: &[PartJson], extra: &[(String, String)], terms_dir: &Path) 
         }
         missing.push((lang, ids.iter().filter(|id| !seen.contains(**id)).count()));
     }
-    // Erkekten uyarlanan `MALE:<FMA>` yapıları erkekteki çevirileri alır.
+    // Erkekten uyarlanan `MALE:<FMA>` ve kadının BT'sinden çıkarılan `CT:<FMA>` yapıları o FMA'nın
+    // çevirilerini alır.
     let copies: Vec<(String, String)> = table
         .keys()
-        .filter_map(|k| k.strip_prefix("MALE:").map(|b| (k.clone(), b.to_owned())))
+        .filter_map(|k| {
+            k.strip_prefix("MALE:")
+                .or_else(|| k.strip_prefix("CT:"))
+                .map(|b| (k.clone(), b.to_owned()))
+        })
         .collect();
     for (key, base) in copies {
         for lang in [Lang::Ja, Lang::Tr] {

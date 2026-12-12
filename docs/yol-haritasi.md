@@ -63,6 +63,10 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
     (ölçekli ICP, hepsi rms < 4 mm), kas köşeleri en yakın 3 çapanın ağırlıklı karışımıyla (skinning). 290 kas +
     15 kostal kıkırdak/hyoid, `MALE:<FMA>`, `approx`; ja/tr terimleri erkekten kopyalanır. Bacak/kalça kasları
     (122) erkekten alınmaz (VHF gerçek). BodyParts3D'da karın duvarı kasları yok: kadında da yok.
+  - [x] hyoid kadının kendi BT'sinden (13 Ara 2026; `ct.rs`): eşik + bağlı bileşen + surface nets, C3 ile
+    taşınır; `CT:FMA52749`, yaklaşık değil, panelde "kaynak: bu kadının BT'sinden". Erkek hyoid artık alınmaz.
+    Açık soru (hocalara): bir büyük boynuzun ucunda ayrı küçük adacık var; boynuz ucu tüberkülü mü, triticeous
+    kıkırdak mı, doğrulanmadı.
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"

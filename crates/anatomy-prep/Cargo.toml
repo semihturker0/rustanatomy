@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 anatomy-core = { path = "../anatomy-core" }
 anyhow = "1.0.105"
+# Kadının BT'si (.nii.gz) için; zip'in kullandığı saf Rust zlib-rs arka ucu.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 # "names": düğüm adı (= FMA id) ancak bu özellikle yazılır.
 gltf-json = { version = "1.4.1", features = ["names"] }
 serde = { version = "1.0.229", features = ["derive"] }

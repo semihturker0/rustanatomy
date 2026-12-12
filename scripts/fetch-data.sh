@@ -7,6 +7,8 @@
 #   ve kadının tam BT'si (~501 MB) -> data/raw/bonehub-female-ct/
 # - BodyParts3D Japonca ad listeleri (en/kanji/kana), CC BY 4.0 -> data/raw/bodyparts3d/
 # - Utah omuz ve humerus modelleri v1.11 (~1,06 GB), CC BY 4.0 -> data/raw/utah-shoulder/
+# - İsteğe bağlı (NLM_VHF=1): NLM Visible Human kadın renkli kesitleri, baş/göğüs/karın (~9,2 GB),
+#   NLM Terms and Conditions -> data/raw/nlm-vhf/PNG_format/
 # Lisans ve atıflar: docs/lisans-atif.md
 set -euo pipefail
 
@@ -180,6 +182,19 @@ unzip -o -q -j "$ROOT/utah-shoulder/database_v1.11.zip" \
   "paired_humeri_STLs/paired_humerus_026_F_57_L.stl" "paired_humeri_STLs/paired_humerus_026_F_57_R.stl" \
   -d "$ROOT/utah-shoulder/stl"
 unzip -o -q -j "$ROOT/utah-shoulder/database_v1.11.zip" "*.csv" -d "$ROOT/utah-shoulder/csv"
+
+# NLM Visible Human kadın renkli kesitleri (NLM Terms and Conditions; bkz. docs/lisans-atif.md). Büyük olduğu için
+# yalnız NLM_VHF=1 ile. Dosya adları bölge dizinindeki index.html'den; NLM özet değeri yayımlamıyor, sayı denetlenir.
+if [[ "${NLM_VHF:-0}" == 1 ]]; then
+  NLM=https://data.lhncbc.nlm.nih.gov/public/Visible-Human/Female-Images/PNG_format
+  for r in head:855 thorax:681 abdomen:1434; do
+    region="${r%%:*}" want="${r#*:}"
+    mapfile -t files < <(curl -fsL "$NLM/$region/index.html" | grep -o 'avf[0-9]*[abc]\.png' | sort -u)
+    [[ "${#files[@]}" == "$want" ]] || { echo "HATA: $region dizininde ${#files[@]} dosya, beklenen $want" >&2; exit 1; }
+    fetch "$ROOT/nlm-vhf/PNG_format/$region" "$NLM/$region" "${files[@]}" > /dev/null
+    echo "nlm-vhf $region: $(ls "$ROOT/nlm-vhf/PNG_format/$region" | grep -c '\.png$') dosya"
+  done
+fi
 
 echo
 echo "Bitti: $ROOT"
