@@ -301,10 +301,16 @@ Hepsi `scripts/fetch-data.sh` ile, sürüm sabit, özet kontrollü (`check`).
 
 **BodyParts3D Japonca ad listeleri** (`isa_parts_list.txt`, `partof_parts_list.txt`; CC BY 4.0, DBCLS lisans sayfası
 `https://dbarchive.biosciencedbc.jp/jp/bodyparts3d/lic.html`)
-- UTF-8, sekme ayrımlı, 5 sütun: `concept id` (FMA), `representation id`, `en`, `kanji`, `kana`. Eşanlamlılar `;` ile.
+- UTF-8, sekme ayrımlı, 5 sütun: `concept id` (FMA), `representation id`, `en`, `kanji`, `kana`. Eşanlamlılar `;`, bazen `|` ile.
 - isa: 2905 kavram, **747'sinde gerçek Japonca** (kanji sütununda Japon karakteri); partof: 1368 kavramın 297'si.
   Karşılığı olmayan satırlarda kanji/kana sütununa İngilizce ad kopyalanmış: bu satırlar Japonca sayılmaz.
-- Bizim modeldeki parçaların kapsamı henüz ölçülmedi.
+- İki liste birleşince 885 FMA kavramında gerçek Japonca var (isa önce; aynı FMA iki listede ise isa kazanır).
+- Kullanım (13 Ara 2026, `anatomy-prep/src/ja.rs`): ana ad ilk kanji adı; diğer kanji adları ve kana okunuşlar
+  eş anlamlı (arama). Sıra: `data/terms/ja.tsv` (elle) > aynı FMA (255 parça) > aynı İngilizce ad (124; BoneHub,
+  HRA, VHF parçaları) > "left/right X" için 左/右 + X'in Japoncası (**1053, türetildi; kaynakta yok**).
+  Toplam 1432 parça / grup; 1677 parçada Japonca yok. Türetilenler ve kapsam bir Japonca bilene gösterilmeli
+  (doğrulanmadı). Kaynakta hatalı eş anlamlı var (ör. "kidney" için ネフロン; ana ad doğru, eş anlamlı yalnız
+  aramada). Bazı adlar kaynağın ayırt edici ekiyle gelir (`舟状骨［手の］`, `環椎[C1]`): olduğu gibi bırakıldı.
 
 **Utah omuz ve humerus modelleri v1.11** (Henninger vd., `https://doi.org/10.5281/zenodo.19077748`, 17 Mart 2026)
 - Lisans: Zenodo kaydının metaverisi `cc-by-4.0` (12 Ara 2026'da API'den okundu). README lisans yazmıyor.

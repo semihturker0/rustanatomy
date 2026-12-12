@@ -5,7 +5,7 @@ Her dil için bir TSV dosyası; anahtar FMA kimliği. `anatomy-prep` bunları
 
 ```text
 (en.tsv yok: İngilizce adlar anatomy-prep tarafından doğrudan BodyParts3D'den terms.json'a yazılır)
-data/terms/ja.tsv   # elle / kaynaktan
+data/terms/ja.tsv   # elle; BodyParts3D Japonca listelerinin (anatomy-prep ja.rs) önüne geçer
 data/terms/tr.tsv   # elle (arkadaş katkısı)
 ```
 

@@ -19,6 +19,7 @@ mod ct;
 mod glb;
 mod hra;
 mod icp;
+mod ja;
 mod obj;
 mod simplify;
 mod stl;
@@ -446,7 +447,25 @@ fn main() -> Result<()> {
             .collect()
     };
     write_json(&out.join("parts.json"), &parts_json)?;
-    let terms = terms_json(&parts_json, &extra_names, &raw_root.join("../terms"))?;
+    // Japonca adlar: BodyParts3D listeleri (ja.rs); yoksa yalnız elle yazılanlar.
+    let ja_dir = raw_root.join("bodyparts3d");
+    let ja_lists = if ja_dir.join("isa_parts_list.txt").exists() {
+        let l = ja::Lists::read(&ja_dir)?;
+        println!("Japonca liste: {} kavram", l.len());
+        Some(l)
+    } else {
+        eprintln!(
+            "uyarı: {} yok, Japonca adlar yalnız data/terms/ja.tsv'den (scripts/fetch-data.sh)",
+            ja_dir.join("isa_parts_list.txt").display()
+        );
+        None
+    };
+    let terms = terms_json(
+        &parts_json,
+        &extra_names,
+        &raw_root.join("../terms"),
+        ja_lists.as_ref(),
+    )?;
     write_json(&out.join("terms.json"), &terms.table)?;
 
     report(&table, &fallback, &split, &terms.missing);
@@ -1152,7 +1171,12 @@ struct Terms {
 }
 
 /// İngilizce BodyParts3D'den; ja/tr `data/terms/<dil>.tsv`'den (biçim: data/terms/README.md).
-fn terms_json(parts: &[PartJson], extra: &[(String, String)], terms_dir: &Path) -> Result<Terms> {
+fn terms_json<'a>(
+    parts: &'a [PartJson],
+    extra: &'a [(String, String)],
+    terms_dir: &Path,
+    ja: Option<&ja::Lists>,
+) -> Result<Terms> {
     let mut table: BTreeMap<String, BTreeMap<&'static str, TermJson>> = BTreeMap::new();
     for (key, name) in extra {
         table.entry(key.clone()).or_default().insert(
@@ -1176,15 +1200,36 @@ fn terms_json(parts: &[PartJson], extra: &[(String, String)], terms_dir: &Path) 
         }
     }
 
+    // Çevrilecekler: her parça anahtarı (İngilizce ad + varsa ontoloji FMA'sı) ve grup düğümleri.
+    let mut subjects: BTreeMap<&str, (Option<&str>, Option<&str>)> = BTreeMap::new();
+    for (key, name) in extra {
+        subjects.insert(key, (Some(name), None));
+    }
+    for p in parts {
+        subjects.insert(&p.fma, (p.name.as_deref(), p.ontology.as_deref()));
+    }
+    // Bir anahtarın FMA adayları: kendisi, `MALE:`/`CT:` önekinin arkasındaki FMA, ontoloji FMA'sı.
+    let fmas_of = |key: &'a str, onto: Option<&'a str>| -> Vec<&'a str> {
+        let base = key
+            .strip_prefix("MALE:")
+            .or_else(|| key.strip_prefix("CT:"));
+        [Some(key), base, onto].into_iter().flatten().collect()
+    };
+    let known: BTreeSet<&str> = subjects
+        .iter()
+        .flat_map(|(k, (_, o))| fmas_of(k, *o))
+        .collect();
+
     let mut missing = Vec::new();
     for lang in [Lang::Ja, Lang::Tr] {
+        // Elle yazılmış terimler (TSV) her kaynağın önünde.
         let path = terms_dir.join(format!("{}.tsv", lang.code()));
-        let mut seen = BTreeSet::new();
+        let mut manual: BTreeMap<String, TermJson> = BTreeMap::new();
         for row in read_tsv(&path, &["fma_id", "name", "synonyms", "source"])? {
             let [id, name, syn, source] = &row[..] else {
                 unreachable!()
             };
-            if !seen.insert(id.clone()) {
+            if manual.contains_key(id) {
                 bail!("{}: {id} iki kez geçiyor", path.display());
             }
             if source.trim().is_empty() {
@@ -1193,7 +1238,7 @@ fn terms_json(parts: &[PartJson], extra: &[(String, String)], terms_dir: &Path) 
                     path.display()
                 );
             }
-            if !ids.contains(id.as_str()) {
+            if !known.contains(id.as_str()) {
                 eprintln!("uyarı: {}: {id} hiçbir parçada yok", path.display());
             }
             let synonyms = syn
@@ -1202,39 +1247,63 @@ fn terms_json(parts: &[PartJson], extra: &[(String, String)], terms_dir: &Path) 
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .collect();
-            table.entry(id.clone()).or_default().insert(
-                lang.code(),
+            manual.insert(
+                id.clone(),
                 TermJson {
                     name: name.clone(),
                     synonyms,
                 },
             );
         }
-        missing.push((lang, ids.iter().filter(|id| !seen.contains(**id)).count()));
-    }
-    // Erkekten uyarlanan `MALE:<FMA>` ve kadının BT'sinden çıkarılan `CT:<FMA>` yapıları o FMA'nın
-    // çevirilerini alır.
-    let copies: Vec<(String, String)> = table
-        .keys()
-        .filter_map(|k| {
-            k.strip_prefix("MALE:")
-                .or_else(|| k.strip_prefix("CT:"))
-                .map(|b| (k.clone(), b.to_owned()))
-        })
-        .collect();
-    for (key, base) in copies {
-        for lang in [Lang::Ja, Lang::Tr] {
-            let term = table
-                .get(&base)
-                .and_then(|m| m.get(lang.code()))
-                .map(|t| TermJson {
+        let mut via: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut side_examples = Vec::new();
+        let mut absent = 0;
+        for (key, (en, onto)) in &subjects {
+            let fmas = fmas_of(key, *onto);
+            let term = if let Some(t) = fmas.iter().find_map(|f| manual.get(*f)) {
+                *via.entry("elle (TSV)").or_default() += 1;
+                Some(TermJson {
                     name: t.name.clone(),
                     synonyms: t.synonyms.clone(),
-                });
-            if let Some(t) = term {
-                table.get_mut(&key).unwrap().entry(lang.code()).or_insert(t);
+                })
+            } else if lang == Lang::Ja {
+                ja.and_then(|l| l.resolve(&fmas, *en)).map(|(t, v)| {
+                    let label = match v {
+                        ja::Via::Fma => "BodyParts3D, aynı FMA",
+                        ja::Via::English => "BodyParts3D, aynı İngilizce ad",
+                        ja::Via::Side => "左/右 + BodyParts3D (türetildi)",
+                    };
+                    *via.entry(label).or_default() += 1;
+                    if v == ja::Via::Side && side_examples.len() < 6 {
+                        side_examples.push(format!("{} -> {}", en.unwrap_or(key), t.name));
+                    }
+                    TermJson {
+                        name: t.name,
+                        synonyms: t.synonyms,
+                    }
+                })
+            } else {
+                None
+            };
+            match term {
+                Some(t) => {
+                    table
+                        .entry(key.to_string())
+                        .or_default()
+                        .insert(lang.code(), t);
+                }
+                None if ids.contains(key) => absent += 1,
+                None => {}
             }
         }
+        if !via.is_empty() {
+            let parts: Vec<String> = via.iter().map(|(k, n)| format!("{k} {n}")).collect();
+            println!("terimler ({}): {}", lang.code(), parts.join(", "));
+        }
+        if !side_examples.is_empty() {
+            println!("  türetilen örnekler: {}", side_examples.join("; "));
+        }
+        missing.push((lang, absent));
     }
     Ok(Terms { table, missing })
 }

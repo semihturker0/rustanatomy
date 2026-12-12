@@ -35,7 +35,9 @@ Japonca font yok (düğme "Japanese"), wasm 27 MB sıkıştırmasız.
   duyarsız; kapalı sistemdeki sonuç sistemi açar; tarayıcıda denenmedi)
 - [x] tembel sistem yükleme (`layers.rs`: ilk açılışta yükle, kapatınca gizle; tarayıcıda denenmedi)
 - [ ] Japonca font (CJK; kaynak ve boyut kararı bekliyor)
-- [ ] Türkçe / Japonca terim tabloları (kaynak kararı bekliyor)
+- [x] Japonca adlar BodyParts3D listelerinden (13 Ara 2026, `ja.rs`; 1432 parça, 1053'ü 左/右 kuralıyla türetildi;
+  ayrıntı docs/veri-kaynaklari.md 3.7). Font gelene kadar ekranda görünmez.
+- [ ] Türkçe terim tablosu (kaynak kararı bekliyor)
 - [x] kadın üreme organları, ayrı beden (HRA v1.2: uterus, ovaryum, fallop tüpü, pelvis; `hra.rs`;
   "Beden: Erkek / Kadın üreme"; tarayıcıda denenmedi)
 - [x] web ışığı: WebGL2'de Bevy yalnız 1 yönlü ışık çiziyor (tarayıcı günlüğü); web'de tek ana ışık + güçlü ortam
