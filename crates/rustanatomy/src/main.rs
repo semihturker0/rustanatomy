@@ -507,6 +507,13 @@ fn side_panel(
                         } else {
                             "source: segmented from this woman's CT"
                         });
+                    } else if fma.starts_with("NLM:") {
+                        // `NLM:` anahtarı: aynı kadının NLM renkli kesitlerinden bu projede segmente edildi (kaslar).
+                        ui.small(if tr {
+                            "kaynak: bu kadının renkli kesitlerinden"
+                        } else {
+                            "source: this woman's color cryosections"
+                        });
                     }
                     if let Some(p) = parts.0.get(&fma) {
                         if let Some(s) = System::from_stem(&p.system) {

@@ -24,7 +24,10 @@ mod glb;
 mod hra;
 mod icp;
 mod ja;
+mod muscle_split;
 mod nlm;
+mod nlm_muscles;
+mod nlm_tissue;
 mod obj;
 mod simplify;
 mod stl;
@@ -341,6 +344,7 @@ fn main() -> Result<()> {
         let bh_dir = raw_root.join("bonehub-female");
         let with_bonehub = bh_dir.exists();
         let mut ct_fmas = BTreeSet::new();
+        let mut female_frames = None;
         if with_bonehub {
             let male_bone = |fma: &str| -> Option<&ObjPart> {
                 groups
@@ -351,6 +355,7 @@ fn main() -> Result<()> {
             let frames;
             (ct_fmas, frames) = add_bonehub(&bh_dir, &mut nodes, &mut systems_of, &male_bone)?;
             frames.write(&out.join(cache::DIR).join(cache::FRAMES))?;
+            female_frames = Some(frames);
         } else {
             eprintln!(
                 "uyarı: {} yok, kadın üst gövde iskeleti atlandı (scripts/fetch-data.sh)",
@@ -374,7 +379,18 @@ fn main() -> Result<()> {
                     .or_else(|| data.partof.names.get(fma))
                     .cloned()
             };
-            add_male_adapted(&groups, &name_of, &ct_fmas, &mut nodes, &mut systems_of)?;
+            // Kadının kendi verisinden çıkarılanlar (BT, NLM renkli kesitleri) erkekten alınmaz.
+            let mut own_fmas = ct_fmas.clone();
+            if let Some(frames) = &female_frames {
+                own_fmas.extend(add_nlm_muscles(
+                    &nlm_dir(&raw_root),
+                    frames,
+                    &name_of,
+                    &mut nodes,
+                    &mut systems_of,
+                )?);
+            }
+            add_male_adapted(&groups, &name_of, &own_fmas, &mut nodes, &mut systems_of)?;
         }
         // Önbellek: sadeleştirilmemiş kadın parçaları (cache.rs; NLM kas segmentasyonu gibi işler için).
         let n = cache::write_parts(
@@ -871,12 +887,13 @@ fn add_bonehub<'m>(
 }
 
 /// Adım 3b: erkek üst gövde kasları + kostal kıkırdaklar + hyoid, kadın iskeletine uyarlanır (`adapt.rs`).
-/// Kadının BT'sinden çıkarılan yapılar (`ct_fmas`, FMA kimlikleri: hyoid, kostal kıkırdaklar) erkekten alınmaz.
+/// Kadının kendi verisinden çıkarılan yapılar (`own_fmas`, FMA kimlikleri: BT'den hyoid ve kostal kıkırdaklar,
+/// NLM renkli kesitlerinden kaslar) erkekten alınmaz.
 /// Anahtar `MALE:<FMA>`, parts.json'da `approx: true`, panelde "yaklaşık".
 fn add_male_adapted(
     groups: &BTreeMap<System, BTreeMap<String, Vec<&ObjPart>>>,
     name_of: &dyn Fn(&str) -> Option<String>,
-    ct_fmas: &BTreeSet<String>,
+    own_fmas: &BTreeSet<String>,
     nodes: &mut Vec<hra::HraNode>,
     systems: &mut BTreeMap<String, System>,
 ) -> Result<()> {
@@ -920,12 +937,12 @@ fn add_male_adapted(
                         skipped += 1;
                         false
                     } else {
-                        true
+                        !own_fmas.contains(fma)
                     }
                 }
                 System::Skeletal => {
                     (name.contains("costal cartilage") || name == "hyoid bone")
-                        && !ct_fmas.contains(fma)
+                        && !own_fmas.contains(fma)
                 }
                 _ => false,
             };
@@ -975,6 +992,97 @@ fn add_male_adapted(
         start.elapsed().as_secs_f32()
     );
     Ok(())
+}
+
+/// NLM kas klasörü: `labels.bin` (kas bölme çıktısı) + `nlm-ince.json` (`nlm::NlmToCt`).
+/// Yer: `RUSTANATOMY_NLM_DIR` ortam değişkeni; yoksa `<raw>/nlm-vhf/derived/`. Neden `data/raw` altı: etiket hacmi
+/// ~0,5 GB ve hat dışında (testlerle) üretiliyor; `data/raw/` zaten git dışı ve hattın tek girdi kökü.
+const NLM_DIR_ENV: &str = "RUSTANATOMY_NLM_DIR";
+
+fn nlm_dir(raw_root: &Path) -> PathBuf {
+    std::env::var_os(NLM_DIR_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| raw_root.join("nlm-vhf/derived"))
+}
+
+/// Adım 3c: üst gövde kasları kadının kendi renkli kesitlerinden (`nlm_muscles.rs`). Anahtar `NLM:<FMA>`,
+/// yaklaşık değil; panelde "kaynak: bu kadının renkli kesitlerinden". Döner: eklenen FMA'lar (erkekten alınmaz).
+/// Klasör ya da dosyalar yoksa hiçbir şey eklemez.
+fn add_nlm_muscles(
+    dir: &Path,
+    frames: &frames::Frames,
+    name_of: &dyn Fn(&str) -> Option<String>,
+    nodes: &mut Vec<hra::HraNode>,
+    systems: &mut BTreeMap<String, System>,
+) -> Result<BTreeSet<String>> {
+    let (lp, fp) = (dir.join("labels.bin"), dir.join("nlm-ince.json"));
+    if !lp.exists() || !fp.exists() {
+        eprintln!(
+            "uyarı: {} ya da {} yok, NLM kasları atlandı (kaslar erkekten uyarlanır)",
+            lp.display(),
+            fp.display()
+        );
+        return Ok(BTreeSet::new());
+    }
+    let start = std::time::Instant::now();
+    let map = nlm::NlmToCt::read(&fp)?;
+    let mut labels = nlm_muscles::Labels::read(&lp)?;
+    let filled = labels.fill_empty_slices();
+    if !filled.is_empty() {
+        println!("NLM etiket: boş kesitler komşudan dolduruldu: {filled:?}");
+    }
+    let group = "NLM:muscles".to_owned();
+    let mut new_nodes = vec![hra::HraNode {
+        key: group.clone(),
+        name: "muscles from this woman's color cryosections".into(),
+        ontology: None,
+        parent: None,
+        part: None,
+    }];
+    let mut fmas = BTreeSet::new();
+    let mut report = Vec::new();
+    for s in nlm_muscles::surfaces(&labels, &map, frames) {
+        let fma = nlm_muscles::fma_of(&s.key).to_owned();
+        let key = format!("NLM:{fma}");
+        if !fmas.insert(fma.clone()) {
+            eprintln!("uyarı: NLM etiketi iki kez: {}, ikincisi atlandı", s.key);
+            continue;
+        }
+        let mut part = ObjPart {
+            file_id: fma.clone(),
+            positions: s.positions,
+            indices: s.indices,
+            concept: Some(key.clone()),
+            ..Default::default()
+        };
+        (part.positions, part.indices) = simplify::weld(&part.positions, &part.indices);
+        report.push(format!(
+            "{fma} {:.1} cm³ ({} üçgen{})",
+            s.volume_mm3 / 1000.0,
+            part.triangles(),
+            if s.islands_dropped.0 > 0 {
+                format!(", {} adacık atıldı", s.islands_dropped.0)
+            } else {
+                String::new()
+            }
+        ));
+        systems.insert(key.clone(), System::Muscular);
+        new_nodes.push(hra::HraNode {
+            name: name_of(&fma).unwrap_or_else(|| fma.clone()),
+            key,
+            ontology: Some(fma),
+            parent: Some(group.clone()),
+            part: Some(part),
+        });
+    }
+    nodes.extend(new_nodes);
+    println!(
+        "NLM kasları: {} kas ({:.1} sn): {}",
+        fmas.len(),
+        start.elapsed().as_secs_f32(),
+        report.join(", ")
+    );
+    Ok(fmas)
 }
 
 /// Andreassen'in ayak kemikleri: BoneHub varken onunkiler kullanılır (metatars ve parmaklar ayrı).
@@ -1398,11 +1506,12 @@ fn terms_json<'a>(
     for p in parts {
         subjects.insert(&p.fma, (p.name.as_deref(), p.ontology.as_deref()));
     }
-    // Bir anahtarın FMA adayları: kendisi, `MALE:`/`CT:` önekinin arkasındaki FMA, ontoloji FMA'sı.
+    // Bir anahtarın FMA adayları: kendisi, `MALE:`/`CT:`/`NLM:` önekinin arkasındaki FMA, ontoloji FMA'sı.
     let fmas_of = |key: &'a str, onto: Option<&'a str>| -> Vec<&'a str> {
         let base = key
             .strip_prefix("MALE:")
-            .or_else(|| key.strip_prefix("CT:"));
+            .or_else(|| key.strip_prefix("CT:"))
+            .or_else(|| key.strip_prefix("NLM:"));
         [Some(key), base, onto].into_iter().flatten().collect()
     };
     let known: BTreeSet<&str> = subjects
@@ -1551,5 +1660,71 @@ fn report(
     );
     for (lang, n) in missing {
         println!("çevirisi eksik ({}): {n}", lang.code());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NLM kas bağlantısı: küçük etiket hacmi + yalnız küresel (birim) dönüşüm + birim kemik dönüşümü.
+    #[test]
+    fn nlm_muscles_are_added_with_own_key() {
+        let dir = std::env::temp_dir().join(format!("nlm-bag-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // Dosya yokken hiçbir şey eklenmez.
+        let frames = frames::Frames::new(
+            vec![(
+                "BH:A".into(),
+                icp::Similarity::IDENTITY,
+                // Örnekler etiket hacminin yakınında (ham çerçeve: LPS z 1001-1031 mm -> y ~1,0 m).
+                (0..20).map(|i| [i as f64 * 0.002, 1.0, -0.015]).collect(),
+            )],
+            100,
+        );
+        let name_of = |f: &str| (f == "FMA1").then(|| "test muscle".to_owned());
+        let (mut nodes, mut systems) = (Vec::new(), BTreeMap::new());
+        let got = add_nlm_muscles(&dir, &frames, &name_of, &mut nodes, &mut systems).unwrap();
+        assert!(got.is_empty() && nodes.is_empty());
+        // 30^3 hacimde r 8 voksel küre, etiket `MALE:FMA1`.
+        let n = 30;
+        let mut data = vec![0u16; n * n * n];
+        for (i, v) in data.iter_mut().enumerate() {
+            let (x, y, z) = (i % n, (i / n) % n, i / (n * n));
+            let d2 = [x, y, z]
+                .iter()
+                .map(|c| (*c as f64 - 15.0).powi(2))
+                .sum::<f64>();
+            if d2 <= 64.0 {
+                *v = 1;
+            }
+        }
+        nlm_muscles::Labels {
+            w: n,
+            h: n,
+            nz: n,
+            bin: 3,
+            n0: 1001,
+            keys: vec!["MALE:FMA1".into()],
+            data,
+        }
+        .write(&dir.join("labels.bin"))
+        .unwrap();
+        nlm::NlmToCt::global_only(icp::Similarity::IDENTITY)
+            .write(&dir.join("nlm-ince.json"))
+            .unwrap();
+        let got = add_nlm_muscles(&dir, &frames, &name_of, &mut nodes, &mut systems).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, BTreeSet::from(["FMA1".to_owned()]));
+        let m = nodes.iter().find(|n| n.key == "NLM:FMA1").unwrap();
+        assert_eq!(m.name, "test muscle");
+        assert_eq!(m.parent.as_deref(), Some("NLM:muscles"));
+        assert_eq!(systems["NLM:FMA1"], System::Muscular);
+        let p = m.part.as_ref().unwrap();
+        assert!(is_closed(&p.indices) && p.triangles() > 100);
+        // Hacim: r 8 voksel, voksel 0,99 x 0,99 x 1 mm (metre³ -> mm³).
+        let v = simplify::volume(&p.positions, &p.indices) * 1e9;
+        let exact = 4.0 / 3.0 * std::f64::consts::PI * 512.0 * 0.99 * 0.99;
+        assert!((v - exact).abs() / exact < 0.15, "{v} / {exact}");
     }
 }

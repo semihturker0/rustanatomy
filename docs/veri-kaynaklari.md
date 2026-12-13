@@ -371,6 +371,49 @@ segmentasyon bizim işimiz (Andreassen alt beden için yapmış).
   sapma birkaç mm (ölçülmedi). Blok sınırı n ~1490 civarında (kesik çizgi + boş kesitler).
 - Renk sınıfı denemesi: basit eşikle koyu kasların bir kısmı kaçıyor, karaciğer kas gibi kırmızı. Kas ayrımı için
   renk + doku dokusu + HRA organ maskeleri + erkekten uyarlanan kaslar (önbilgi) birlikte gerekecek.
+- **Doku sınıfı hacmi** (13 Ara 2026, `nlm_tissue.rs`): NLM kesitleri bin 3 ızgarada (682x405x909, n 1001-1909) yağ /
+  kas / kemik / organ / belirsiz olarak sınıflandı; çıktı `data/raw/nlm-vhf/derived/tissue.bin` (RAMV) ve kas
+  olasılığı `tissue-prob.bin` (RAMP). Kendi kendini eğiten Naive Bayes: tohumlar BT (yağ <= 960, kemik >= 1300),
+  erkekten uyarlanan kas atlası ve HRA organ çekirdekleri; özellikler kesit başına yağa göre düzeltilmiş renk, 5x5
+  doku ve BT. Ağlar yerleştirilmiş çerçevede vokselleştirilip ızgaraya ileri dönüşüm kafesiyle (katlanan yerler
+  atılarak) taşındı. Organ sınıfı büyük organların kesit dışbükey zarfı dışında baskılandı. Gövde içi: yağ %38, kas
+  %25, kemik %7, organ %20, belirsiz %10,5. Bilinen kusurlar: kollarda BT kayık (kemik yalnız renkten), yerinde
+  olmayan bağırsak kıvrımları ve pelvis organları (uterus, vajina) kısmen kas, diyaframın organa komşu şeridi organ.
+- **Kaslara bölme** (`muscle_split.rs`, yarım): atlas -> BT -> ızgara, aşındırılmış atlas çekirdeklerinden çok
+  etiketli Dijkstra (maliyet: solukluk = fasya/yağ çizgisi, renk farkı, atlas dışı ceza). Gerçek veride sonuç yok.
+- **Bölgesel ince hizalama** (13 Ara 2026, `nlm.rs`: `refine`, `NlmToCt`; sonuç `nlm-ince.json`). Küresel
+  benzerliğin üstüne rijit düzeltmeler: gövde blok sınırının (n 1495; `a` kesitlerinde 1493-1497 boş) üstü ve altı
+  ayrı, sağ/sol üst kol (humerus) ve ön kol (radius + ulna + el) ayrı. Bölge ağırlığı, noktanın bölge kemiklerine
+  (BoneHub, LPS) uzaklığından: 1 / (d + 10 mm)^4, normalize (kaba ızgarada uzaklık alanı); blok sınırında n
+  boyunca ±8 kesit yumuşak geçiş. Ters yön (BT -> NLM) yinelemeyle.
+  - Özellik: deri + yağ/yağsız doku sınırı (iki kaynakta da güçlü: renkli kesitte g/r < 0,62 koyu kırmızı,
+    BT'de 3x3 ortalama ham 990-1250). Renkten kemik denendi (n 1550 tam çözünürlük, 5x5 ortalama): kemik
+    (202, 158, 100) / (206, 173, 122), yağ (175, 157, 107) / (162, 132, 93); renkle ayrılmıyor, kullanılmadı.
+    BT görüş alanı sınırına 8 mm'den yakın noktalar atılır (kollar orada kesik).
+  - Yöntem: bölge başına iki sınıflı (deri-deri, sınır-sınır), %20 kırpılmış rijit ICP, eşleşme mesafesi
+    25 -> 12 -> 6 mm; iki tur (ikinci turda kol kemik örnekleri düzeltmenin tersiyle NLM'deki yerlerine taşınır).
+    40 mm ya da 20°'den büyük düzeltme reddedilir (olmadı).
+  - Ölçüm (eşleşme kalıntısı ortanca/%90, mm, önce -> sonra; düzeltme): gövde blok üstü 2,9/9,7 -> 2,1/9,9
+    (1,8°, 2,3 mm); blok altı 2,6/8,4 -> 2,3/7,4 (1,0°, 2,8 mm); sol üst kol 3,0/8,5 -> 2,9/8,5 (1,2°, 2,6 mm);
+    sol ön kol 3,0/11,8 -> 2,4/9,9 (2,8°, 2,8 mm); sağ üst kol 2,7/7,6 -> 2,4/6,8 (3,4°, 3,8 mm); sağ ön kol
+    3,5/10,5 -> 3,0/9,8 (1,5°, 3,8 mm). Kalıntı aynı noktalarla ölçüldü (bağımsız değil).
+  - Bağımsız denetim (hizalamada kullanılmayan kemik): BT kortikal kemik vokseli (ham > 1300) renkli kesitte
+    açık renkli dokuya (doku, yağsız değil) düşüyor mu: gövde %59,9 -> %65,7, sol üst kol %58,4 -> %60,2, sol ön kol
+    %57,4 -> %58,4, sağ üst kol %65,9 -> %76,1, sağ ön kol %81,6 -> %82,3. Üst sınır %100 değil (kemik iliği
+    kırmızı, kısmi hacim). Bindirme görüntülerinde (n 1400, 1550, 1700) omur gövdesi düzeltmeden sonra daha iyi
+    oturuyor (gözle); sol dirsek hizasında (n 1550) BT kemiği renkli kesitteki kemikten gözle ~1 cm kaymış kalıyor
+    (ölçülmedi; dirsek açısı farkı olabilir, rijit düzeltme gideremez). Sağ kol dirsek hizasında (n 1550) BT görüş
+    alanı dışında: orada denetim yok.
+- **Kas yüzeyleri** (13 Ara 2026, `nlm_muscles.rs`). Girdi: etiket hacmi (`labels.bin`, kas bölme adımının
+  çıktısı; ızgara bin 3, n 1001-1909) + `nlm-ince.json`. Kas başına: tamamen boş kesitler (1493-1497) en yakın
+  dolu komşudan kopyalanır; 6-komşu bileşenlerden en büyüğün %5'inden ya da 300 vokselden küçük adacıklar atılır;
+  [0,2 0,6 0,2] ayrılabilir yumuşatma (kutu ortalaması tek voksel kalınlığındaki yaprakları siliyordu), 0,5 eş yüzeyi (`ct::surface_nets`); köşeler NLM mm -> LPS (`NlmToCt`) ->
+  yerleştirilmiş (`frames.rs`); 40 000 üçgenden büyükse sadeleştirilir. 500 vokselden küçük kaslar yazılmaz.
+  Hatta anahtar `NLM:<FMA>`, yaklaşık değil; o FMA'lar erkekten uyarlanmaz.
+  Geçici etiketlerle denendi (önbellekteki 290 erkekten uyarlanan kas NLM ızgarasına voksele çevrildi; yalnız
+  zinciri denemek için): 220 yüzey (kalanlar üst üste binmeyle ezildi ya da 500 vokselden küçük), 193 sn.
+  Yüzey hacmi / voksel hacmi kalın kaslarda ~1,0 (ör. 264 / 264 cm³), ince yapraklarda ~0,7. Gerçek etiket
+  hacmiyle tam hat ve ekran görüntüsü yapılmadı (doğrulanmadı).
 
 **Kadın pelvik taban SSM** (Mendeley `10.17632/75vnsc24wk.1`, CC BY 4.0, DataCite'tan okundu; kullanıcı indirdi):
 `data/raw/pelvic-floor-ssm/`, 4 ortalama VTK (48 kadın MR'ından) + PC skorları; SHA-256'lar Mendeley API'siyle aynı.

@@ -26,27 +26,25 @@ Hedef: tarayıcıda ve eski cihazlarda hafif, hızlı; öğrenciye yönelik.
 - Görüntüleyici: `cargo run -p rustanatomy` (masaüstü) · `cd crates/rustanatomy && trunk serve` (web)
 - Görsel denetim (ekran/GPU yok): `LAVAPIPE_DIR=... scripts/snapshot.sh out.png --layers skeletal` (bkz. snapshot.rs)
 
-## Durum (7 Ara 2026)
-Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritasi.md` (en altta "Kadın beden planı"
-ve "Yapılacaklar").
-- Veri hattı: iki beden (`anatomy-core::Body`): BodyParts3D erkek (12 sistem, `models/<sistem>.glb`) + HRA güncel
-  kadın seti (44 GLB -> 11 sistem, `models/female/<sistem>.glb`; eşleme `HRA_FEMALE`) + VHF bacak seti
-  (Andreassen, 128 STL; segment başına ICP ile HRA'ya; kadında 76 kas; `vhf.rs`) + BoneHub tam iskelet
-  (143 kemik, LPS; omur başına disklere, kollar deriye; `bonehub.rs`, `arm.rs`). Erkekten uyarlanan: `MALE:`.
-  Saf Rust sadeleştirme (`simplify.rs`, QEM; harici C/C++ yok, kullanıcı kararı) ve AO (`ao.rs`).
-  Renkler sRGB tanımlanır, glTF'ye doğrusal yazılır.
-- Görüntüleyici: bevy 0.20.1 + bevy_egui 0.43.1 (sabit), seçim/ad/arama/katmanlar/Gizle/X-ray/Deri saydam,
-  Beden: Erkek / Kadın (her bedende aynı katman paneli, katman durumu beden başına). Kendi orbit kameramız (dokunmatik). Gölge çalışmıyor, panelden kaldırıldı.
-- Yazılımsal render yavaş: çok katmanlı ekran görüntüsü 5 dk'yı aşabilir.
-- Görsel denetim: `--snapshot` + `scripts/snapshot.sh` (yazılımsal Vulkan). Görsel değişikliği kullanıcıya
+## Durum (13 Ara 2026)
+Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritasi.md` (Faz 3 adımları, "Yapılacaklar",
+"Revizyon"); veri ayrıntıları `docs/veri-kaynaklari.md` 3.7.
+- Kadın beden kaynakları: HRA (organlar, deri), VHF bacak seti (Andreassen, `vhf.rs`), BoneHub iskeleti (`bonehub.rs`,
+  `arm.rs`), kadının kendi BT'sinden hyoid ve kostal kıkırdaklar 1-10 (`ct.rs`, `costal.rs`, anahtar `CT:<FMA>`),
+  dirsekte görüş alanı dışı dilim bağışçıdan (`DONOR:` Utah humerusu, `MALE:` ön kol), üst gövde kasları şimdilik
+  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık").
+- Üst gövde kasları kadının NLM renkli kesitlerinden (adım 3c) SÜRÜYOR: hizalama (`nlm.rs`, `NlmToCt`), kas dokusu
+  maskesi (`nlm_tissue.rs`), yüzey ve hat bağlantısı (`nlm_muscles.rs`, `NLM:<FMA>`) hazır; kaslara bölme
+  (`muscle_split.rs`) yarım. Kalınan yer: yol haritası adım 3c. Ara veriler `data/raw/nlm-vhf/derived/`
+  (git dışı); kadın parçaları önbelleği `assets/debug/` (`cache.rs`, `frames.rs`), hat her çalışınca yazılır.
+- Terimler: Japonca BodyParts3D listelerinden (`ja.rs`), Japonca font Noto Sans JP alt kümesi (`font.rs`,
+  OFL); Türkçe tablo boş (kaynak kararı bekliyor).
+- Görüntüleyici: bevy 0.20.1 + bevy_egui 0.43.1 (sabit); seçim/ad/arama/katmanlar/X-ray, Beden: Erkek / Kadın.
+  Panel notları: `MALE:`/`DONOR:` "yaklaşık", `CT:`/`NLM:` kaynak notu. Gölge çalışmıyor.
+- Görsel denetim: `--snapshot` + `scripts/snapshot.sh` (yazılımsal Vulkan, yavaş). Görsel değişikliği kullanıcıya
   göstermeden önce ekran görüntüsüyle kontrol et.
-- Sıradaki (kullanıcının seçtiği sıra): (1) HRA kadın seti YAPILDI (docs/veri-kaynaklari.md 3.3), (2) VHF bacak
-  seti YAPILDI (3.4; zip elle indirilir, site Cloudflare korumalı), (3a) üst gövde iskeleti BoneHub'dan YAPILDI (3.5),
-  (3b) üst gövde kasları erkekten kadının kemiklerine YAPILDI (`adapt.rs`, "yaklaşık"; açık kadın kas verisi yok),
-  sonra doku 2. ve 3. adımlar.
-- Bilinen sorunlar kod bitince "Revizyon"da ele alınacak (docs/yol-haritasi.md sonu; ör. kadın ayakları deriden taşıyor).
+- Hat ~15 dk (tam). Uzun işleri arka planda bırakma: oturum kapanınca ölüyor.
 - Commit/push'u kullanıcı yapar: Claude commit atmaz, mesajı ve komutları verir.
-- `anatomy-core::Part` henüz parts.json ile eşlenmedi.
 
 ## Git
 Depo public (github.com/semihturker0/rustanatomy). Commit yazarı kullanıcı; Co-Authored-By satırı yok.

@@ -75,7 +75,19 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     **YAPILDI** (13 Ara 2026, `nlm.rs`, dış yüzey ICP, rms 3,8 mm; kemik bindirmesiyle bakıldı); (2) kas dokusu
     maskesi (renk + doku + HRA organlarını dışla); (3) erkekten uyarlanan kasları önbilgi alıp kas dokusunu kaslara
     böl (yarışmalı büyütme, fasya/yağ çizgileri sınır); (4) yüzey, `CT:`/`NLM:` anahtarı, yaklaşık değil ama
-    sınırlar uzman kontrolü ister. Gerekirse bölgesel ince hizalama (kollar, blok sınırları).
+    sınırlar uzman kontrolü ister.
+    Bölgesel ince hizalama YAPILDI (13 Ara 2026, `nlm.rs` `NlmToCt`, `nlm-ince.json`): gövde blok sınırının (n 1495)
+    üstü/altı ve dört kol parçası ayrı rijit düzeltme; özellik deri + yağ/yağsız doku sınırı; düzeltmeler 2-4 mm,
+    1-3°; BT kemiğinin renkli kesitte açık dokuya düşme oranı gövdede %60 -> %66, sağ üst kolda %66 -> %76.
+    Yüzey ve hat bağlantısı YAPILDI (`nlm_muscles.rs`, `NLM:<FMA>`, panelde "kaynak: bu kadının renkli
+    kesitlerinden"; o kaslar erkekten alınmaz). Girdi `data/raw/nlm-vhf/derived/{labels.bin,nlm-ince.json}` ya da
+    `RUSTANATOMY_NLM_DIR`; yoksa hat eskisi gibi.
+    Kas dokusu maskesi YAPILDI (13 Ara 2026, `nlm_tissue.rs`): kendi kendini eğiten Naive Bayes (tohumlar BT, atlas,
+    HRA organları); çıktı `derived/tissue.bin` + `tissue-prob.bin`; gövde içi kas %25, belirsiz %10,5.
+    Kaslara bölme YARIM (`muscle_split.rs`: atlas -> ızgara, çok etiketli Dijkstra; derleniyor, birim testleri geçiyor;
+    gerçek veri koşusu oturum kesilince yarıda kaldı, `labels.bin` henüz yok). **Kalınan yer:** `muscle_split_real`
+    testini A'nın maskesiyle çalıştır (ön planda, parçalı), `derived/labels.bin` yaz; sonra tam hat + ekran
+    görüntüsü (hiçbiri doğrulanmadı).
     Ortak temel YAPILDI (13 Ara 2026): `frames.rs` (BT <-> yerleştirilmiş, en yakın kemik dönüşümlerinin harmanı;
     kemikte %95 1,7 mm, kasların %96,7'si gidiş-dönüşte < 2 mm; pelvis altı ve el içinde güvenilmez) ve `cache.rs`
     (`assets/debug/`: sadeleştirilmemiş kadın parçaları + `frames.json`; hat her çalıştığında yazılır).
