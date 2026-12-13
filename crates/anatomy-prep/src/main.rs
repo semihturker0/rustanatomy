@@ -15,9 +15,11 @@ mod ao;
 mod arm;
 mod bonehub;
 mod bp3d;
+mod cache;
 mod costal;
 mod ct;
 mod font;
+mod frames;
 mod glb;
 mod hra;
 mod icp;
@@ -346,7 +348,9 @@ fn main() -> Result<()> {
                     .and_then(|g| g.get(fma))
                     .and_then(|v| v.first().copied())
             };
-            ct_fmas = add_bonehub(&bh_dir, &mut nodes, &mut systems_of, &male_bone)?;
+            let frames;
+            (ct_fmas, frames) = add_bonehub(&bh_dir, &mut nodes, &mut systems_of, &male_bone)?;
+            frames.write(&out.join(cache::DIR).join(cache::FRAMES))?;
         } else {
             eprintln!(
                 "uyarı: {} yok, kadın üst gövde iskeleti atlandı (scripts/fetch-data.sh)",
@@ -372,6 +376,23 @@ fn main() -> Result<()> {
             };
             add_male_adapted(&groups, &name_of, &ct_fmas, &mut nodes, &mut systems_of)?;
         }
+        // Önbellek: sadeleştirilmemiş kadın parçaları (cache.rs; NLM kas segmentasyonu gibi işler için).
+        let n = cache::write_parts(
+            &out.join(cache::DIR).join(cache::PARTS),
+            nodes.iter().filter_map(|n| {
+                let p = n.part.as_ref()?;
+                Some((
+                    n.key.as_str(),
+                    systems_of[&n.key].file_stem(),
+                    &p.positions[..],
+                    &p.indices[..],
+                ))
+            }),
+        )?;
+        println!(
+            "önbellek: {n} kadın parçası -> {}",
+            out.join(cache::DIR).display()
+        );
         let info: BTreeMap<&str, &hra::HraNode> =
             nodes.iter().map(|n| (n.key.as_str(), n)).collect();
 
@@ -503,7 +524,7 @@ fn add_bonehub<'m>(
     nodes: &mut Vec<hra::HraNode>,
     systems: &mut BTreeMap<String, System>,
     male: &dyn Fn(&str) -> Option<&'m ObjPart>,
-) -> Result<BTreeSet<String>> {
+) -> Result<(BTreeSet<String>, frames::Frames)> {
     let start = std::time::Instant::now();
     let bones = bonehub::read_dir(dir)?;
     let placed = {
@@ -807,6 +828,24 @@ fn add_bonehub<'m>(
         }
         println!("kostal kıkırdak (BT): {}", report.join(", "));
     }
+    // BT <-> yerleştirilmiş dönüşüm (frames.rs): her BoneHub kemiğinin dönüşümü + ham çerçevede yüzey örnekleri.
+    let frames = frames::Frames::new(
+        placed
+            .iter()
+            .filter_map(|p| {
+                let t = p.from_raw?;
+                let inv = t.inverse();
+                let pts = p
+                    .part
+                    .positions
+                    .iter()
+                    .map(|v| inv.apply(v.map(f64::from)))
+                    .collect();
+                Some((p.key.clone(), t, pts))
+            })
+            .collect(),
+        400,
+    );
     let mut groups = BTreeSet::new();
     for p in placed {
         if groups.insert(p.group.clone()) {
@@ -828,7 +867,7 @@ fn add_bonehub<'m>(
         });
     }
     println!("bonehub: bitti ({:.1} sn)", start.elapsed().as_secs_f32());
-    Ok(ct_fmas)
+    Ok((ct_fmas, frames))
 }
 
 /// Adım 3b: erkek üst gövde kasları + kostal kıkırdaklar + hyoid, kadın iskeletine uyarlanır (`adapt.rs`).

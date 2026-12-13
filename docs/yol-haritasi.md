@@ -76,6 +76,9 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     maskesi (renk + doku + HRA organlarını dışla); (3) erkekten uyarlanan kasları önbilgi alıp kas dokusunu kaslara
     böl (yarışmalı büyütme, fasya/yağ çizgileri sınır); (4) yüzey, `CT:`/`NLM:` anahtarı, yaklaşık değil ama
     sınırlar uzman kontrolü ister. Gerekirse bölgesel ince hizalama (kollar, blok sınırları).
+    Ortak temel YAPILDI (13 Ara 2026): `frames.rs` (BT <-> yerleştirilmiş, en yakın kemik dönüşümlerinin harmanı;
+    kemikte %95 1,7 mm, kasların %96,7'si gidiş-dönüşte < 2 mm; pelvis altı ve el içinde güvenilmez) ve `cache.rs`
+    (`assets/debug/`: sadeleştirilmemiş kadın parçaları + `frames.json`; hat her çalıştığında yazılır).
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).
