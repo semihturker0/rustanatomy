@@ -71,6 +71,9 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     taşınır; `CT:FMA52749`, yaklaşık değil, panelde "kaynak: bu kadının BT'sinden". Erkek hyoid artık alınmaz.
     Açık soru (hocalara): bir büyük boynuzun ucunda ayrı küçük adacık var; boynuz ucu tüberkülü mü, triticeous
     kıkırdak mı, doğrulanmadı.
+  - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
+    büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
+    sternumuyla üst üste biniyordu).
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"

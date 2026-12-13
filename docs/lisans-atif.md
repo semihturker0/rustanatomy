@@ -109,6 +109,9 @@ MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri li
 - BoneHub atfı (yukarıda) kapsar; ayrıca `CT/Image/02_Female.nii.gz` kullanılır (hyoid, kostal kıkırdak ve
   karın duvarı segmentasyonu için kaynak). Bu dosyadan türetilen her mesh için hem BoneHub hem Andreassen vd. hem
   NLM atfı gerekir.
+- Üretilenler (13 Ara 2026): hyoid, kostal kıkırdaklar 1-10 (`CT:<FMA>` anahtarlı).
+- 8-10. kostal kıkırdakların FMA kimlikleri FMA 5.1.0'dan (EBI OLS üzerinden okundu); yalnız kimlik kullanılır,
+  ontoloji içeriği kopyalanmaz. FMA lisansı ayrıca okunmadı (doğrulanmadı).
 
 ## Noto Sans JP (Japonca arayüz fontu, eklendi 13 Ara 2026)
 

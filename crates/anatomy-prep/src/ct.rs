@@ -307,6 +307,11 @@ pub fn lps_mm_to_raw(p: [f64; 3]) -> [f32; 3] {
     ]
 }
 
+/// BoneHub ham çerçevesi -> LPS mm (`lps_mm_to_raw`'ın tersi).
+pub fn raw_to_lps_mm(p: [f64; 3]) -> [f64; 3] {
+    [p[0] * 1000.0, -p[2] * 1000.0, p[1] * 1000.0]
+}
+
 /// `ObjPart` yapar (köşeler ham BoneHub çerçevesinde).
 pub fn to_part(id: &str, pos: &[[f64; 3]], idx: Vec<u32>) -> ObjPart {
     ObjPart {
@@ -364,6 +369,9 @@ mod tests {
             - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
             + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
         assert_eq!(det, 1.0);
+        let p = [12.5, -3.0, 1500.0];
+        let back = raw_to_lps_mm(lps_mm_to_raw(p).map(f64::from));
+        assert!((0..3).all(|i| (back[i] - p[i]).abs() < 1e-3));
     }
 
     /// Gerçek veriyle: `cargo test -p anatomy-prep -- --ignored hyoid` (BT `data/raw` altında olmalı).

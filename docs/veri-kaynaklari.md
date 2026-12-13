@@ -159,8 +159,8 @@ Açık lisanslı (yeniden dağıtılabilir) tam kadın iskelet + kas seti buluna
 `data/raw/bonehub-female/<BÖLGE>/<KEMİK>.stl` (143 dosya, 290 MB; `scripts/fetch-data.sh`, sürüm sabit). Okuyucu `bonehub.rs`.
 - Binary STL (Rhino), mm, **LPS** (+X sol, +Y arka, +Z yukarı); Andreassen setiyle aynı BT (z aralıkları aynı).
 - 6 lomber omur (L6) gerçek: README ve HRA diskleri (24 disk, C2-C3'ten L6-S1'e) doğruluyor.
-- Kaynakta eksik: dirsek bölgesi (BT'nin dairesel görüş alanı dışına taşan dilim; humerus, radius, ulna, bkz. 3.7), hyoid (BT'den
-  çıkarıldı, 3.7), kostal kıkırdak;
+- Kaynakta eksik: dirsek bölgesi (BT'nin dairesel görüş alanı dışına taşan dilim; humerus, radius, ulna, bkz. 3.7), hyoid ve kostal
+  kıkırdaklar (BT'den çıkarıldı, 3.7);
   kafatası 2 parça (kafatası+maksilla, mandibula); parmak falanksları parmak başına tek parça; sakrum koksiksi içerir.
 - HRA gövdesi BT'ye göre yukarı doğru artan duruş farkıyla modellenmiş: pelvise hizalıyken HRA diskleri omurlardan
   bel 1-3, sırt 2-7, boyun 10-15 mm, sternum 13-17 mm uzakta. Bu yüzden omur başına hizalama (çevredeki 4 disk):
@@ -298,6 +298,17 @@ Hepsi `scripts/fetch-data.sh` ile, sürüm sabit, özet kontrollü (`check`).
   Bir büyük boynuzun ucunda küçük ayrı adacık (eşik 1300'de ayrı bileşen): boynuz ucu tüberkülü ya da triticeous
   kıkırdak olabilir, doğrulanmadı. Yerinde görünüm: gövde epiglotun önünde, HRA tiroidinin üst boynuzları büyük
   boynuz uçlarına uzanıyor (ekran görüntüsüyle bakıldı).
+- **Kostal kıkırdaklar 1-10** (13 Ara 2026, `anatomy-prep/src/costal.rs`): ham değerler (5x5x3 voksel ortalaması,
+  z 1300): kıkırdak ~1130, kalp/kan ~1050, yağ ~920; gürültü ss ~20-30. 3x3x3 ortalamadan sonra eşik 1095; kaburga,
+  sternum, köprücük ve 11-12. kaburgalar voksele çevrilip 2 voksel genişletilerek dışarıda bırakılır (kemiğin kısmi
+  hacim halesi). Önce her kıkırdağın orta hattı: kaburga ucundan (başa en uzak köşe) aday vokseller içinde en kısa
+  yol; 1-7 sternuma, 8-10 aynı taraftaki bir üstteki kıkırdağın orta hattına. Sonra orta hatlardan yarışmalı
+  büyütme (en çok 30 adım). Düz koridor denendi, alt kıkırdakların kavsini kesiyordu; serbest büyütmede 6. kıkırdak
+  7-8'in iç kısmını alıyordu (orta hat bunu çözdü). 20 orta hattın hepsi hedefe vardı. Hacimler 1,3-14,8 cm³
+  (en büyük 7.). Yerleştirme köşe başına karışık dönüşüm (kaburga ucunda kaburganın, hedefte sternumun ya da üstteki
+  kıkırdağın); iki dönüşüm hedefte 1-10 mm ayrışıyor. FMA: 1-7 BodyParts3D, 8-10 FMA 5.1.0 (EBI OLS):
+  sağ/sol 8 FMA8302/FMA8329, 9 FMA8383/FMA8410, 10 FMA8464/FMA8491. Uzman tarafından doğrulanmadı; orta hat
+  boyunca sınırlar (ör. 6-7 birleşimi, kondrokostal eklem yeri) yaklaşık. 11-12 uç kıkırdakları alınmadı.
 
 **BodyParts3D Japonca ad listeleri** (`isa_parts_list.txt`, `partof_parts_list.txt`; CC BY 4.0, DBCLS lisans sayfası
 `https://dbarchive.biosciencedbc.jp/jp/bodyparts3d/lic.html`)
