@@ -395,8 +395,9 @@ impl Skin {
     }
 
     /// Bir erkek köşesini kadına taşır: en yakın çapadan başlayıp yakın komşu çapalarla karışım.
-    /// Ağırlık: 1 / (d² + 1 cm²)², en çok 3 çapa (her çapanın en yakın noktası).
-    pub fn map(&self, p: V3) -> V3 {
+    /// Ağırlık: 1 / (d² + 1 cm²)², en çok 3 çapa (her çapanın en yakın noktası). İkincisi: en büyük ağırlıklı çapa
+    /// (yerel dönüşüm ölçüsü için).
+    fn map_dominant(&self, p: V3) -> (V3, usize) {
         let near = self.grid.k_nearest(p, 12, 0.25);
         let mut best: Vec<(usize, f64)> = Vec::new();
         for (i, d2) in near {
@@ -409,8 +410,9 @@ impl Skin {
         best.sort_by(|a, b| a.1.total_cmp(&b.1));
         best.truncate(3);
         if best.is_empty() {
-            return self.transforms[0].apply(p);
+            return (self.transforms[0].apply(p), 0);
         }
+        let dominant = best[0].0;
         let mut acc = [0.0; 3];
         let mut wsum = 0.0;
         for (l, d2) in best {
@@ -421,7 +423,7 @@ impl Skin {
             }
             wsum += w;
         }
-        acc.map(|x| x / wsum)
+        (acc.map(|x| x / wsum), dominant)
     }
 }
 
@@ -476,16 +478,129 @@ pub fn is_lower_limb(name: &str) -> bool {
 }
 
 /// Bir parçanın köşelerini `skin` ile taşır (yeni parça).
-pub fn transfer(skin: &Skin, part: &ObjPart) -> ObjPart {
-    let positions = part
-        .positions
+/// Kayma alanı yumuşatma turu (13 Ara 2026). Komşu köşeler farklı çapa kümelerine düşünce (omuzda klavikula /
+/// skapula / humerus) kayma aniden değişiyor, kas katlanıyor ve uçta testere dişi gibi yırtılıyordu (trapez). Kayma
+/// (kadın - erkek konumu) kas ağı üzerinde komşu ortalamasıyla yumuşatılıp özgün erkek ağına eklenir: kasın kendi
+/// pürüzsüz biçimi kalır, taşınma yumuşar. `ADAPT_SMOOTH` ortam değişkeni denemede bunu değiştirir.
+pub const SMOOTH_ITERS: usize = 20;
+
+pub fn smooth_iters() -> usize {
+    std::env::var("ADAPT_SMOOTH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(SMOOTH_ITERS)
+}
+
+/// Taşımanın bozduğu üçgenler, özgün erkek ağına göre (%).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TransferReport {
+    /// Yönü, baskın çapanın döndürmesiyle beklenen yöne ters dönen üçgenler (katlanma).
+    pub flipped_pct: f64,
+    /// En uzun kenarı, baskın çapanın ölçeğiyle beklenenin 3 katından uzun olan üçgenler (yırtılma).
+    pub stretched_pct: f64,
+}
+
+/// Aynı konumdaki köşeler (parça dikişleri) tek köşe sayılır: yumuşatma dikişte yarık açmasın.
+fn welded(pos: &[[f32; 3]]) -> (Vec<usize>, usize) {
+    let mut ids = std::collections::HashMap::new();
+    let canon = pos
         .iter()
-        .map(|p| skin.map(p.map(f64::from)).map(|x| x as f32))
+        .map(|p| {
+            let n = ids.len();
+            *ids.entry(p.map(f32::to_bits)).or_insert(n)
+        })
         .collect();
-    ObjPart {
-        positions,
-        indices: part.indices.clone(),
-        ..Default::default()
+    (canon, ids.len())
+}
+
+pub fn transfer_smoothed(skin: &Skin, part: &ObjPart, iters: usize) -> (ObjPart, TransferReport) {
+    let orig: Vec<V3> = part.positions.iter().map(|p| p.map(f64::from)).collect();
+    let mapped: Vec<(V3, usize)> = orig.iter().map(|p| skin.map_dominant(*p)).collect();
+    let (canon, n) = welded(&part.positions);
+    let mut disp = vec![[0.0; 3]; n];
+    for (v, (q, _)) in mapped.iter().enumerate() {
+        disp[canon[v]] = [0, 1, 2].map(|i| q[i] - orig[v][i]);
+    }
+    let mut nb: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for t in part.indices.as_chunks::<3>().0 {
+        let c = t.map(|i| canon[i as usize]);
+        for (a, b) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
+            if a != b && !nb[a].contains(&b) {
+                nb[a].push(b);
+                nb[b].push(a);
+            }
+        }
+    }
+    for _ in 0..iters {
+        let prev = disp.clone();
+        for v in 0..n {
+            let mut s = prev[v];
+            for &u in &nb[v] {
+                for i in 0..3 {
+                    s[i] += prev[u][i];
+                }
+            }
+            let k = nb[v].len() as f64 + 1.0;
+            disp[v] = s.map(|x| x / k);
+        }
+    }
+    let new: Vec<V3> = orig
+        .iter()
+        .enumerate()
+        .map(|(v, p)| [0, 1, 2].map(|i| p[i] + disp[canon[v]][i]))
+        .collect();
+    let report = transfer_report(skin, &orig, &new, &mapped, &part.indices);
+    let positions = new.iter().map(|p| p.map(|x| x as f32)).collect();
+    (
+        ObjPart {
+            positions,
+            indices: part.indices.clone(),
+            ..Default::default()
+        },
+        report,
+    )
+}
+
+fn transfer_report(
+    skin: &Skin,
+    orig: &[V3],
+    new: &[V3],
+    mapped: &[(V3, usize)],
+    indices: &[u32],
+) -> TransferReport {
+    let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |u: V3, v: V3| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let longest = |p: &[V3], t: [usize; 3]| {
+        [(0, 1), (1, 2), (2, 0)]
+            .iter()
+            .map(|&(i, j)| dot(sub(p[t[i]], p[t[j]]), sub(p[t[i]], p[t[j]])).sqrt())
+            .fold(0.0, f64::max)
+    };
+    let (mut n, mut flipped, mut stretched) = (0usize, 0usize, 0usize);
+    for t in indices.as_chunks::<3>().0 {
+        let t = t.map(|i| i as usize);
+        let no = cross(sub(orig[t[1]], orig[t[0]]), sub(orig[t[2]], orig[t[0]]));
+        let nn = cross(sub(new[t[1]], new[t[0]]), sub(new[t[2]], new[t[0]]));
+        if dot(no, no) < 1e-24 || dot(nn, nn) < 1e-24 {
+            continue;
+        }
+        n += 1;
+        let s = &skin.transforms[mapped[t[0]].1];
+        let expect = [0, 1, 2].map(|i| dot(s.rot[i], no));
+        flipped += usize::from(dot(expect, nn) < 0.0);
+        stretched += usize::from(longest(new, t) > 3.0 * s.scale * longest(orig, t));
+    }
+    let pct = |k: usize| 100.0 * k as f64 / n.max(1) as f64;
+    TransferReport {
+        flipped_pct: pct(flipped),
+        stretched_pct: pct(stretched),
     }
 }
 
@@ -493,4 +608,69 @@ fn centroid(p: &[V3]) -> V3 {
     let n = p.len().max(1) as f64;
     p.iter()
         .fold([0.0; 3], |s, q| [0, 1, 2].map(|i| s[i] + q[i] / n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// İki çapa: x < 0 kendinde kalır, x > 0 90° döner. Sınırdaki ince şerit ham taşımada yırtılır; yumuşatılmış
+    /// taşımada bozuk üçgen azalır.
+    #[test]
+    fn smoothing_reduces_tearing() {
+        let rot90 = Similarity {
+            scale: 1.0,
+            rot: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            trans: [0.0; 3],
+        };
+        let mut pts = Vec::new();
+        let mut labels = Vec::new();
+        for i in 0..40 {
+            let y = i as f64 * 0.005 - 0.1;
+            pts.push([-0.05, y, 0.0]);
+            labels.push(0);
+            pts.push([0.05, y, 0.0]);
+            labels.push(1);
+        }
+        let skin = Skin {
+            grid: Grid::new(pts, 0.01),
+            labels,
+            transforms: vec![Similarity::IDENTITY, rot90],
+        };
+        // Şerit: x -0,04..0,04 m, y 0..0,01, 2 mm ızgara.
+        let (nx, ny) = (41usize, 6usize);
+        let mut positions = Vec::new();
+        for j in 0..ny {
+            for i in 0..nx {
+                positions.push([-0.04 + i as f32 * 0.002, j as f32 * 0.002, 0.0]);
+            }
+        }
+        let mut indices = Vec::new();
+        for j in 0..ny - 1 {
+            for i in 0..nx - 1 {
+                let a = (j * nx + i) as u32;
+                let (b, c, d) = (a + 1, a + nx as u32, a + nx as u32 + 1);
+                indices.extend([a, b, c, b, d, c]);
+            }
+        }
+        let part = ObjPart {
+            positions,
+            indices,
+            ..Default::default()
+        };
+        let (_, raw) = transfer_smoothed(&skin, &part, 0);
+        let (_, smooth) = transfer_smoothed(&skin, &part, 20);
+        assert!(raw.stretched_pct + raw.flipped_pct > 0.0, "ham {raw:?}");
+        assert!(
+            smooth.stretched_pct + smooth.flipped_pct < raw.stretched_pct + raw.flipped_pct,
+            "ham {raw:?} yumuşak {smooth:?}"
+        );
+    }
+
+    #[test]
+    fn welded_joins_seams() {
+        let (c, n) = welded(&[[0.0; 3], [1.0, 0.0, 0.0], [0.0; 3]]);
+        assert_eq!(n, 2);
+        assert_eq!(c[0], c[2]);
+    }
 }

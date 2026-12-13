@@ -50,6 +50,74 @@ pub struct FitReport {
     pub back_after_mm: f64,
     /// Hacim oranı (sonra / önce).
     pub volume_ratio: f64,
+    /// Kırışıklık: benzerlik hizalamasından sonraki şablona göre yönü ters dönen üçgenler (%).
+    pub flipped_pct: f64,
+    /// Keskin kenar oranı (%), şablonda (hizalamadan sonra) ve uydurmadan sonra: iki yüzü arasında `SHARP_DEG`'den
+    /// büyük açı olan iç kenarlar. Artış kırışıklık ve yırtık uç demek.
+    pub sharp_before_pct: f64,
+    pub sharp_after_pct: f64,
+}
+
+/// Keskin kenar eşiği (derece, komşu üçgen normalleri arası).
+pub const SHARP_DEG: f64 = 60.0;
+
+/// Üçgen birim normalleri (bozuk üçgende sıfır).
+pub fn tri_normals(pos: &[V3], indices: &[u32]) -> Vec<V3> {
+    indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| pos[i as usize]);
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if l > 1e-18 {
+                n.map(|x| x / l)
+            } else {
+                [0.0; 3]
+            }
+        })
+        .collect()
+}
+
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Keskin iç kenar oranı (%): iki üçgene ait kenarlardan normalleri arasındaki açı `SHARP_DEG`'den büyük olanlar.
+pub fn sharp_pct(pos: &[V3], indices: &[u32]) -> f64 {
+    let n = tri_normals(pos, indices);
+    let mut edges: std::collections::HashMap<(u32, u32), Vec<usize>> = Default::default();
+    for (t, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
+        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            edges.entry((a.min(b), a.max(b))).or_default().push(t);
+        }
+    }
+    let cos = SHARP_DEG.to_radians().cos();
+    let (mut inner, mut sharp) = (0usize, 0usize);
+    for ts in edges.values().filter(|ts| ts.len() == 2) {
+        inner += 1;
+        sharp += usize::from(dot(n[ts[0]], n[ts[1]]) < cos);
+    }
+    100.0 * sharp as f64 / inner.max(1) as f64
+}
+
+/// Yönü ters dönen üçgen oranı (%): `before` normallerine göre (ikisinde de bozuk olmayanlar).
+pub fn flipped_pct(before: &[V3], after: &[V3]) -> f64 {
+    let (mut n, mut f) = (0usize, 0usize);
+    for (a, b) in before.iter().zip(after) {
+        if dot(*a, *a) > 0.5 && dot(*b, *b) > 0.5 {
+            n += 1;
+            f += usize::from(dot(*a, *b) < 0.0);
+        }
+    }
+    100.0 * f as f64 / n.max(1) as f64
 }
 
 /// Köşe komşulukları (üçgenlerden).
@@ -160,6 +228,8 @@ pub fn fit(
     {
         *pos = moved;
     }
+    let ref_normals = tri_normals(pos, indices);
+    let sharp_before = sharp_pct(pos, indices);
     // 2-3. Esnek turlar.
     let nb = neighbors(n, indices);
     for k in 0..o.rounds {
@@ -234,6 +304,9 @@ pub fn fit(
         fwd_after_mm: mean_dist(pos, &tgrid, 0.05) * 1000.0,
         back_after_mm: mean_dist(target, &sgrid, 0.05) * 1000.0,
         volume_ratio: volume(pos, indices) / vol_before.max(1e-12),
+        flipped_pct: flipped_pct(&ref_normals, &tri_normals(pos, indices)),
+        sharp_before_pct: sharp_before,
+        sharp_after_pct: sharp_pct(pos, indices),
     }
 }
 
@@ -306,6 +379,21 @@ mod tests {
         // Geri ölçü köşeye uzaklık (yüzeye değil): şablon köşeleri ~6 mm aralıklı, ~2 mm doğal.
         assert!(rep.back_after_mm < 2.5, "geri {:.2} mm", rep.back_after_mm);
         assert!(rep.fwd_after_mm < rep.fwd_before_mm);
+    }
+
+    #[test]
+    fn fold_measures() {
+        let (pos, idx) = sphere(0.02, [0.0; 3], 16, 24);
+        // Pürüzsüz küre: keskin kenar yok, ters dönen yok.
+        assert_eq!(sharp_pct(&pos, &idx), 0.0);
+        let n = tri_normals(&pos, &idx);
+        assert_eq!(flipped_pct(&n, &n), 0.0);
+        // Bir köşeyi merkezin öbür yanına çekince çevresi katlanır.
+        let mut bent = pos.clone();
+        bent[100] = bent[100].map(|x| -0.5 * x);
+        assert!(sharp_pct(&bent, &idx) > 0.5);
+        let f = flipped_pct(&n, &tri_normals(&bent, &idx));
+        assert!(f > 0.0 && f < 5.0, "{f}");
     }
 
     #[test]

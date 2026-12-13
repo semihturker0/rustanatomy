@@ -29,6 +29,7 @@ mod muscle_split;
 mod nlm;
 mod nlm_muscles;
 mod nlm_tissue;
+mod overlap;
 mod obj;
 mod simplify;
 mod stl;
@@ -956,6 +957,9 @@ fn add_male_adapted(
         part: None,
     }];
     let (mut muscles, mut other) = (0, 0);
+    let iters = adapt::smooth_iters();
+    let mut reps: Vec<(String, adapt::TransferReport)> = Vec::new();
+    let mut raw_kept = 0;
     for (fma, name, sys) in items {
         let ps = male(&fma);
         let mut merged = ObjPart::default();
@@ -964,7 +968,21 @@ fn add_male_adapted(
             merged.positions.extend(&p.positions);
             merged.indices.extend(p.indices.iter().map(|i| i + base));
         }
-        let mut part = adapt::transfer(&skin, &merged);
+        // Yumuşatılmış hâl ham hâlden bozuksa (el içi kaslarında oluyor: parmak kemikleri farklı dönüyor) ham kalır.
+        let (mut part, rep) = {
+            let s = adapt::transfer_smoothed(&skin, &merged, iters);
+            let r = adapt::transfer_smoothed(&skin, &merged, 0);
+            let bad = |x: &adapt::TransferReport| x.flipped_pct + x.stretched_pct;
+            if iters > 0 && bad(&s.1) > bad(&r.1) {
+                raw_kept += 1;
+                r
+            } else {
+                s
+            }
+        };
+        if sys == System::Muscular {
+            reps.push((fma.clone(), rep));
+        }
         let key = format!("MALE:{fma}");
         part.file_id = key.trim_start_matches("MALE:").to_owned();
         part.concept = Some(key.clone());
@@ -983,6 +1001,28 @@ fn add_male_adapted(
         });
     }
     nodes.extend(new_nodes);
+    // Taşımanın bozduğu üçgenler (özgün erkek ağına göre): ortanca, %90'lık, en kötü 5.
+    let mut f: Vec<f64> = reps.iter().map(|r| r.1.flipped_pct).collect();
+    let mut g: Vec<f64> = reps.iter().map(|r| r.1.stretched_pct).collect();
+    f.sort_by(f64::total_cmp);
+    g.sort_by(f64::total_cmp);
+    let q = |v: &[f64], x: f64| v.get(((v.len() as f64 - 1.0) * x) as usize).copied().unwrap_or(0.0);
+    reps.sort_by(|a, b| (b.1.flipped_pct + b.1.stretched_pct).total_cmp(&(a.1.flipped_pct + a.1.stretched_pct)));
+    println!(
+        "uyarlama kalitesi (yumuşatma {iters} tur, {raw_kept} parça ham kaldı): ters ortanca {:.2}% %90 {:.2}%, gerilmiş ortanca {:.2}% %90 {:.2}%; en kötü: {}",
+        q(&f, 0.5),
+        q(&f, 0.9),
+        q(&g, 0.5),
+        q(&g, 0.9),
+        reps.iter()
+            .take(5)
+            .map(|(k, r)| format!("{k} ters {:.1}% gerilmiş {:.1}%", r.flipped_pct, r.stretched_pct))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    if let Some((_, r)) = reps.iter().find(|r| r.0 == "FMA33586") {
+        println!("uyarlama kalitesi FMA33586: ters {:.1}% gerilmiş {:.1}%", r.flipped_pct, r.stretched_pct);
+    }
     println!(
         "uyarlama: {muscles} kas, {other} kıkırdak/hyoid erkekten kadına taşındı; {skipped} bacak/kalça kası atlandı (VHF'de gerçek) ({:.1} sn)",
         start.elapsed().as_secs_f32()
@@ -1031,6 +1071,8 @@ fn add_nlm_muscles(
     let mut fmas = BTreeSet::new();
     let (mut report, mut rejected) = (Vec::new(), Vec::new());
     let opts = fit_template::FitOptions::default();
+    // Kabul edilenlerin şablonları (binme ölçüsünde "önce" hali).
+    let mut templates: Vec<(String, Vec<[f32; 3]>, Vec<u32>)> = Vec::new();
     for s in nlm_muscles::surfaces(&labels, &map, frames) {
         let fma = nlm_muscles::fma_of(&s.key).to_owned();
         // Hedef: gerilmemiş üçgenlerin köşeleri (frames'in katlandığı yerler dışarıda).
@@ -1078,6 +1120,7 @@ fn add_nlm_muscles(
         let key = format!("NLM:{fma}");
         let node = &mut nodes[ni];
         let mut part = node.part.take().unwrap();
+        templates.push((fma.clone(), part.positions.clone(), part.indices.clone()));
         part.positions = pos.iter().map(|p| p.map(|x| x as f32)).collect();
         part.normals.clear();
         part.file_id = fma.clone();
@@ -1088,13 +1131,16 @@ fn add_nlm_muscles(
         node.parent = Some(group.clone());
         node.part = Some(part);
         report.push(format!(
-            "{fma} {:.1}->{:.1} mm (geri {:.1}, hacim {:.2}, hedef {:.1} cm³, adacık {})",
+            "{fma} {:.1}->{:.1} mm (geri {:.1}, hacim {:.2}, hedef {:.1} cm³, adacık {}, ters {:.1}%, keskin {:.1}->{:.1}%)",
             rep.fwd_before_mm,
             rep.fwd_after_mm,
             rep.back_after_mm,
             rep.volume_ratio,
             s.volume_mm3 / 1000.0,
-            s.islands_dropped.0
+            s.islands_dropped.0,
+            rep.flipped_pct,
+            rep.sharp_before_pct,
+            rep.sharp_after_pct
         ));
         fmas.insert(fma);
     }
@@ -1113,6 +1159,7 @@ fn add_nlm_muscles(
         start.elapsed().as_secs_f32(),
         report.join(", ")
     );
+    nlm_overlap_report(nodes, systems, &templates);
     if !rejected.is_empty() {
         println!(
             "NLM kasları: {} reddedildi (erkekten uyarlanan kalır): {}",
@@ -1121,6 +1168,70 @@ fn add_nlm_muscles(
         );
     }
     Ok(fmas)
+}
+
+/// Binme ölçüsü (adım 3c): her `NLM:` kasın öbür kaslarla çakışan hacim oranı, uydurmadan önce (şablon, komşu NLM
+/// kasları da şablon hâlinde) ve sonra. Satır: `FMA önce->sonra% (en çok çakışan komşu, oranı)`.
+fn nlm_overlap_report(
+    nodes: &[hra::HraNode],
+    systems: &BTreeMap<String, System>,
+    templates: &[(String, Vec<[f32; 3]>, Vec<u32>)],
+) {
+    if templates.is_empty() {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let mut meshes: Vec<overlap::Mesh> = nodes
+        .iter()
+        .filter(|n| systems.get(&n.key) == Some(&System::Muscular))
+        .filter_map(|n| {
+            let p = n.part.as_ref()?;
+            Some((n.key.clone(), p.positions.as_slice(), p.indices.as_slice()))
+        })
+        .collect();
+    let n_after = meshes.len();
+    for (fma, pos, idx) in templates {
+        meshes.push((format!("NLM:{fma}"), pos.as_slice(), idx.as_slice()));
+    }
+    let vox = overlap::voxels_all(&meshes, 4);
+    let after: Vec<&muscle_split::AtlasPart> = vox[..n_after].iter().flatten().collect();
+    let tmpl: BTreeMap<&str, &muscle_split::AtlasPart> = vox[n_after..]
+        .iter()
+        .flatten()
+        .map(|a| (a.key.as_str(), a))
+        .collect();
+    let before: Vec<&muscle_split::AtlasPart> = after
+        .iter()
+        .map(|a| tmpl.get(a.key.as_str()).copied().unwrap_or(a))
+        .collect();
+    let (mut lines, mut pb, mut pa) = (Vec::new(), Vec::new(), Vec::new());
+    for (fma, _, _) in templates {
+        let key = format!("NLM:{fma}");
+        let (Some(a), Some(b)) = (after.iter().find(|x| x.key == key), tmpl.get(key.as_str()))
+        else {
+            continue;
+        };
+        let (ob, oa) = (overlap::overlap(b, &before), overlap::overlap(a, &after));
+        pb.push(ob.pct());
+        pa.push(oa.pct());
+        let top = oa.top.as_ref().map_or("-".to_owned(), |(k, c)| {
+            format!("{k} {:.1}%", 100.0 * *c as f64 / oa.voxels.max(1) as f64)
+        });
+        lines.push(format!("{fma} {:.1}->{:.1}% ({top})", ob.pct(), oa.pct()));
+    }
+    let med = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    println!(
+        "NLM binme ({} kas, {} komşu, {:.1} sn): ortanca {:.1}% -> {:.1}%: {}",
+        lines.len(),
+        n_after,
+        t0.elapsed().as_secs_f32(),
+        med(&mut pb),
+        med(&mut pa),
+        lines.join(", ")
+    );
 }
 
 /// Andreassen'in ayak kemikleri: BoneHub varken onunkiler kullanılır (metatars ve parmaklar ayrı).
@@ -1730,7 +1841,10 @@ mod tests {
                 }),
             })
             .collect();
-        let mut systems = BTreeMap::new();
+        let mut systems: BTreeMap<String, System> = nodes
+            .iter()
+            .map(|n| (n.key.clone(), System::Muscular))
+            .collect();
         let got = add_nlm_muscles(
             &root.join("data/raw/nlm-vhf/derived"),
             &frames,
@@ -1739,6 +1853,152 @@ mod tests {
         )
         .unwrap();
         println!("uydurulan: {}", got.len());
+    }
+
+    /// Kırışıklık teşhisi (13 Ara 2026): bir kasın hedef yüzeyi (NLM etiketi), şablonu (erkekten uyarlanmış) ve
+    /// uydurulmuş hâli yan yana, üç yönden, yazılımsal çizimle. Arka yüzü görünen üçgen mavi (katlanma izi).
+    /// `FMA=FMA33586 cargo test --release -p anatomy-prep -- --ignored nlm_fit_view --nocapture`;
+    /// çıktı `data/raw/nlm-vhf/derived/muscle-split-work/yan-<FMA>.png`.
+    #[test]
+    #[ignore]
+    fn nlm_fit_view() {
+        let fma = std::env::var("FMA").unwrap_or_else(|_| "FMA33586".into());
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dbg = root.join("assets/debug");
+        let dir = root.join("data/raw/nlm-vhf/derived");
+        let frames = frames::Frames::read(&dbg.join(cache::FRAMES)).unwrap();
+        let parts = cache::read_parts(&dbg.join(cache::PARTS)).unwrap();
+        let tpl = parts
+            .iter()
+            .find(|p| p.key == format!("MALE:{fma}"))
+            .expect("şablon yok");
+        let map = nlm::NlmToCt::read(&dir.join("nlm-ince.json")).unwrap();
+        let mut labels = nlm_muscles::Labels::read(&dir.join("labels.bin")).unwrap();
+        labels.fill_empty_slices();
+        let s = nlm_muscles::surfaces(&labels, &map, &frames)
+            .into_iter()
+            .find(|s| nlm_muscles::fma_of(&s.key) == fma)
+            .expect("etiket yok");
+        let (kept, _) = nlm_muscles::drop_stretched(&s.positions, &s.indices, 0.02);
+        let tn = simplify::normals(&s.positions, &kept);
+        let mut used = vec![false; s.positions.len()];
+        for i in &kept {
+            used[*i as usize] = true;
+        }
+        let (target, target_n): (Vec<icp::V3>, Vec<icp::V3>) = s
+            .positions
+            .iter()
+            .zip(&tn)
+            .zip(&used)
+            .filter(|(_, u)| **u)
+            .map(|((p, n), _)| (p.map(f64::from), n.map(f64::from)))
+            .unzip();
+        let mut pos: Vec<icp::V3> = tpl.positions.iter().map(|p| p.map(f64::from)).collect();
+        let rep = fit_template::fit(
+            &mut pos,
+            &tpl.indices,
+            &target,
+            &target_n,
+            &fit_template::FitOptions::default(),
+        );
+        println!(
+            "{fma}: ileri {:.1} geri {:.1} hacim {:.2} ters {:.1}%",
+            rep.fwd_after_mm, rep.back_after_mm, rep.volume_ratio, rep.flipped_pct
+        );
+        let fitted: Vec<[f32; 3]> = pos.iter().map(|p| p.map(|x| x as f32)).collect();
+        let meshes: [(&[[f32; 3]], &[u32]); 3] = [
+            (&s.positions, &kept),
+            (&tpl.positions, &tpl.indices),
+            (&fitted, &tpl.indices),
+        ];
+        // Ortak kutu: üç ağın birleşimi (aynı ölçek ve yer).
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for (p, _) in &meshes {
+            for q in p.iter() {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(q[i]);
+                    hi[i] = hi[i].max(q[i]);
+                }
+            }
+        }
+        // Görüş: (sağa eksen, yukarı eksen, bakış ekseni, bakış işareti).
+        let views = [(0usize, 1usize, 2usize, 1.0f32), (0, 1, 2, -1.0), (2, 1, 0, 1.0)];
+        let cell = 420usize;
+        let (w, h) = (cell * 3, cell * views.len());
+        let mut px = vec![24u8; w * h * 3];
+        for (vi, &(ax, ay, az, sign)) in views.iter().enumerate() {
+            let span = (hi[ax] - lo[ax]).max(hi[ay] - lo[ay]) * 1.08;
+            let (cx, cy) = ((lo[ax] + hi[ax]) / 2.0, (lo[ay] + hi[ay]) / 2.0);
+            for (mi, (p, idx)) in meshes.iter().enumerate() {
+                let mut zb = vec![f32::NEG_INFINITY; cell * cell];
+                let to2 = |q: [f32; 3]| {
+                    let x = ((q[ax] - cx) / span + 0.5) * cell as f32;
+                    // Ters bakışta sağ-sol aynalanır (arkadan bakış).
+                    let x = if sign < 0.0 { cell as f32 - x } else { x };
+                    let y = (0.5 - (q[ay] - cy) / span) * cell as f32;
+                    [x, y, q[az] * sign]
+                };
+                for t in idx.as_chunks::<3>().0 {
+                    let [a, b, c] = t.map(|i| p[i as usize]);
+                    let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                    let n = [
+                        u[1] * v[2] - u[2] * v[1],
+                        u[2] * v[0] - u[0] * v[2],
+                        u[0] * v[1] - u[1] * v[0],
+                    ];
+                    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                    if l < 1e-20 {
+                        continue;
+                    }
+                    // Bakana dönük mü (bakış yönü -az*sign; göze doğru +az*sign).
+                    let facing = n[az] * sign / l;
+                    let shade = 0.25 + 0.75 * facing.abs();
+                    let col: [f32; 3] = if facing >= 0.0 {
+                        [235.0, 190.0, 110.0]
+                    } else {
+                        [90.0, 140.0, 235.0]
+                    };
+                    let [p0, p1, p2] = [a, b, c].map(to2);
+                    let minx = p0[0].min(p1[0]).min(p2[0]).floor().max(0.0) as usize;
+                    let maxx = (p0[0].max(p1[0]).max(p2[0]).ceil() as usize).min(cell - 1);
+                    let miny = p0[1].min(p1[1]).min(p2[1]).floor().max(0.0) as usize;
+                    let maxy = (p0[1].max(p1[1]).max(p2[1]).ceil() as usize).min(cell - 1);
+                    let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+                    if area.abs() < 1e-9 {
+                        continue;
+                    }
+                    for y in miny..=maxy {
+                        for x in minx..=maxx {
+                            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                            let w0 = ((p1[0] - fx) * (p2[1] - fy) - (p2[0] - fx) * (p1[1] - fy)) / area;
+                            let w1 = ((p2[0] - fx) * (p0[1] - fy) - (p0[0] - fx) * (p2[1] - fy)) / area;
+                            let w2 = 1.0 - w0 - w1;
+                            if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                                continue;
+                            }
+                            let z = w0 * p0[2] + w1 * p1[2] + w2 * p2[2];
+                            let k = y * cell + x;
+                            if z > zb[k] {
+                                zb[k] = z;
+                                let o = ((vi * cell + y) * w + mi * cell + x) * 3;
+                                for i in 0..3 {
+                                    px[o + i] = (col[i] * shade) as u8;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let out = dir.join(format!("muscle-split-work/yan-{fma}.png"));
+        let f = fs::File::create(&out).unwrap();
+        let mut e = png::Encoder::new(std::io::BufWriter::new(f), w as u32, h as u32);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(&px).unwrap();
+        println!("yazıldı: {}", out.display());
     }
 
     /// NLM kas bağlantısı: küçük etiket hacmi + yalnız küresel (birim) dönüşüm + birim kemik dönüşümü.

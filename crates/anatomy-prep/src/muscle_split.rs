@@ -328,8 +328,8 @@ pub fn voxelize(key: &str, pos: &[V3], idx: &[u32], d: Dims) -> Option<AtlasPart
 }
 
 /// Yerleştirilmiş uzayda vokselleme: 1 mm ızgara, eksi koordinatlar için `PLACED_OFF_MM` kaydırma.
-const PLACED_OFF_MM: f64 = 1000.0;
-const PLACED: Dims = Dims {
+pub(crate) const PLACED_OFF_MM: f64 = 1000.0;
+pub(crate) const PLACED: Dims = Dims {
     w: 3000,
     h: 3000,
     nz: 3000,

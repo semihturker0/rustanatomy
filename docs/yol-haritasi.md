@@ -103,6 +103,16 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     parçaları, trapez transvers, genioglossus, interkostaller; 1 düşen: sağ triceps uzun başı, hacim 0,41, Dice
     arttı); hatta `NLM:` kas 44 -> 56 (46 ret). Ekran görüntüsüyle bakıldı (önden, arkadan). Kalan: geniş
     yapraklarda kırışıklık, bindirme; ön kol; baş-boyunda hâlâ şişen küçük kaslar (farinks konstriktörü 4,8 kat).
+    Kırışıklık teşhisi ve düzeltmesi YAPILDI (13 Ara 2026): ölçüler `fit_template.rs` (ters dönen üçgen, keskin
+    kenar; keskin kenar şablonun kaba ağını ölçtüğü için kapıda kullanılmaz) ve `overlap.rs` (komşu kaslarla çakışan
+    hacim, 1 mm voksel). Teşhis çizicisi `nlm_fit_view` testi (hedef | şablon | uydurulmuş, üç yönden): kırışıklık ve
+    trapez ucundaki testere dişi yırtık uydurmadan değil, erkekten uyarlamadan (`adapt.rs`) geliyordu; erkeğin özgün
+    kası pürüzsüz. Laplace koruma denendi, şablonun katlanmasını koruduğu için işe yaramadı, silindi. Düzeltme:
+    `adapt.rs` kayma alanı (kadın - erkek konumu) kas ağı üzerinde 20 tur yumuşatılır (dikişler kaynak); yumuşatılmış
+    hâl ham hâlden bozuksa ham kalır (52 parça, çoğu el içi). Özgün erkek kasına göre ters üçgen ortanca %4,7 -> %1,5,
+    %90'lık %16,6 -> %12,7; gerilmiş %90'lık %23,4 -> %21,6; sağ trapez ters %10,8 -> %1,1. `NLM:` kas 56 -> 63
+    (39 ret). Ekran görüntüsüyle bakıldı. Kalan: trapezde hafif katlanma çizgisi; binme (uydurmadan sonra ortanca %11;
+    çoğu erkek derin sırt kaslarıyla); el içi kasları; ön kol; baş-boyunda şişen küçük kaslar.
     Önbellek (`assets/debug`) artık NLM uydurmasından önce yazılır (saf erkek şablonlar; `nlm_fit_real` testi).
     Ortak temel YAPILDI (13 Ara 2026): `frames.rs` (BT <-> yerleştirilmiş, en yakın kemik dönüşümlerinin harmanı;
     kemikte %95 1,7 mm, kasların %96,7'si gidiş-dönüşte < 2 mm; pelvis altı ve el içinde güvenilmez) ve `cache.rs`
