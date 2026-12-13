@@ -39,7 +39,7 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
   olarak yükler (`font.rs`). Dil düğmesi "日本語". Sistem adları Japonca'da hâlâ İngilizce.
 - [x] Japonca adlar BodyParts3D listelerinden (13 Ara 2026, `ja.rs`; 1432 parça, 1053'ü 左/右 kuralıyla türetildi;
   ayrıntı docs/veri-kaynaklari.md 3.7).
-- [ ] Türkçe terim tablosu (kaynak kararı bekliyor)
+- [ ] Türkçe terim tablosu (karar 13 Ara 2026: adlar uzman anatomist onayıyla girilecek)
 - [x] kadın üreme organları, ayrı beden (HRA v1.2: uterus, ovaryum, fallop tüpü, pelvis; `hra.rs`;
   "Beden: Erkek / Kadın üreme"; tarayıcıda denenmedi)
 - [x] web ışığı: WebGL2'de Bevy yalnız 1 yönlü ışık çiziyor (tarayıcı günlüğü); web'de tek ana ışık + güçlü ortam
@@ -96,6 +96,13 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     `NLM:` oldu (kabul edilenlerde hacim oranı ortanca 0,95; normal uyumu olmadan yaprak kaslar çöküyordu, 34 kas);
     46 ret (27 ileri uyum: çoğu ön kol/el; 13 geri kapsama; 15 hacim). Yüzey artık şablon ağı: pürüzsüz, tek parça
     (ekran görüntüsüyle bakıldı). Kalan: trapez gibi geniş yapraklarda kırışıklık, komşu kaslarla bindirme; ön kol.
+    Boşaltım etiketleri YAPILDI (13 Ara 2026, `muscle_split.rs` `is_sink`, `far_sink`): bölmede yarışan ama çıktıya
+    girmeyen etiketler. (1) Bu kadının VHF kalça/uyluk kasları (47'si ızgarada): coccygeus düzeldi, kapı 93 -> 94.
+    (2) Genel boşaltım: her atlas kasına >= 12 voksel (şehir bloğu) uzak kas dokusu; ön kol/el kaslarının 20 voksel
+    çevresine konmaz (`frames` orada güvenilmez). Etiketsiz kas %57,6 -> %2,5; kapı 94 -> 105 (13 yeni: deltoid
+    parçaları, trapez transvers, genioglossus, interkostaller; 1 düşen: sağ triceps uzun başı, hacim 0,41, Dice
+    arttı); hatta `NLM:` kas 44 -> 56 (46 ret). Ekran görüntüsüyle bakıldı (önden, arkadan). Kalan: geniş
+    yapraklarda kırışıklık, bindirme; ön kol; baş-boyunda hâlâ şişen küçük kaslar (farinks konstriktörü 4,8 kat).
     Önbellek (`assets/debug`) artık NLM uydurmasından önce yazılır (saf erkek şablonlar; `nlm_fit_real` testi).
     Ortak temel YAPILDI (13 Ara 2026): `frames.rs` (BT <-> yerleştirilmiş, en yakın kemik dönüşümlerinin harmanı;
     kemikte %95 1,7 mm, kasların %96,7'si gidiş-dönüşte < 2 mm; pelvis altı ve el içinde güvenilmez) ve `cache.rs`

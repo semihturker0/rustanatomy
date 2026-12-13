@@ -337,12 +337,111 @@ const PLACED: Dims = Dims {
     n0: 0,
 };
 
-/// Atlas için kullanılan parçalar: `MALE:` muscular.
+/// Atlas için kullanılan parçalar: `MALE:` muscular ve boşaltım etiketleri (`is_sink`).
 pub fn atlas_parts(parts: &[crate::cache::CachedPart]) -> Vec<&crate::cache::CachedPart> {
     parts
         .iter()
-        .filter(|p| p.system == "muscular" && p.key.starts_with("MALE:"))
+        .filter(|p| (p.system == "muscular" && p.key.starts_with("MALE:")) || is_sink(&p.key))
         .collect()
+}
+
+/// Boşaltım (sink) etiketi: bölmede atlas kası gibi yarışır ama çıktıya girmez. Kalça ve uyluk dokusu bu kadının
+/// kendi kas ağlarına (Andreassen VHF seti, `VHF:<Taraf>_Muscle_<Ad>`) gider, en yakın gövde kasına akıp onu
+/// şişirmez (13 Ara 2026). Bu ağlar bu kadının kendi kesitlerinden çıkarıldığı için `frames` gidiş-dönüş
+/// toleransıyla elenmezler. `SINK:` ile başlayanlar geometriden kurulur (`far_sink`).
+pub fn is_sink(key: &str) -> bool {
+    (key.starts_with("VHF:") && key.contains("_Muscle_")) || key.starts_with("SINK:")
+}
+
+/// Genel boşaltım etiketinin anahtarı.
+pub const FAR_SINK: &str = "SINK:far";
+
+/// Kas maskesinde, her atlas parçasının birleşimine 6-komşu (şehir bloğu) uzaklığı; `cap`'te doyar. `seed`
+/// true olan parçalar kaynak. İki geçişli pah (chamfer) dönüşümü.
+fn block_distance(d: Dims, atlas: &[AtlasPart], seed: impl Fn(&AtlasPart) -> bool, cap: u8) -> Vec<u8> {
+    let mut dist = vec![cap; d.len()];
+    for a in atlas.iter().filter(|a| seed(a)) {
+        for v in a.voxels() {
+            dist[d.idx(v[0], v[1], v[2])] = 0;
+        }
+    }
+    let (sx, sy) = (1, d.w);
+    let sz = d.w * d.h;
+    for i in 0..d.len() {
+        let [x, y, z] = d.xyz(i);
+        let mut m = dist[i];
+        if x > 0 {
+            m = m.min(dist[i - sx].saturating_add(1));
+        }
+        if y > 0 {
+            m = m.min(dist[i - sy].saturating_add(1));
+        }
+        if z > 0 {
+            m = m.min(dist[i - sz].saturating_add(1));
+        }
+        dist[i] = m;
+    }
+    for i in (0..d.len()).rev() {
+        let [x, y, z] = d.xyz(i);
+        let mut m = dist[i];
+        if x + 1 < d.w {
+            m = m.min(dist[i + sx].saturating_add(1));
+        }
+        if y + 1 < d.h {
+            m = m.min(dist[i + sy].saturating_add(1));
+        }
+        if z + 1 < d.nz {
+            m = m.min(dist[i + sz].saturating_add(1));
+        }
+        dist[i] = m;
+    }
+    dist
+}
+
+/// Genel boşaltım (13 Ara 2026): atlasta karşılığı olmayan kas dokusu (dil, yüz, eksik karın duvarı ve derin bel
+/// kasları) en yakın küçük kasa akıp onu şişirmesin diye, hiçbir atlas kasına `far` vokselden (şehir bloğu)
+/// yakın olmayan kas vokselleri tek bir boşaltım parçası olur (`FAR_SINK`). Bölmede öbür kaslar gibi yarışır: ara
+/// bandı renge ve fasyaya göre paylaşırlar. `keep_out` parçalarının (ön kol / el: `frames` orada güvenilmez,
+/// atlas kayıyor) `margin` voksel çevresine boşaltım konmaz, oradaki gerçek kası yutmasın. Boşaltım yoksa None.
+pub fn far_sink(
+    d: Dims,
+    mask: &[u8],
+    atlas: &[AtlasPart],
+    keep_out: impl Fn(&AtlasPart) -> bool,
+    far: u8,
+    margin: u8,
+) -> Option<AtlasPart> {
+    let near = block_distance(d, atlas, |a| !is_sink(&a.key), far);
+    let excl = block_distance(d, atlas, |a| !is_sink(&a.key) && keep_out(a), margin);
+    let on = |i: usize| mask[i] == MUSCLE && near[i] >= far && excl[i] >= margin;
+    let (mut lo, mut hi) = ([usize::MAX; 3], [0usize; 3]);
+    for i in (0..d.len()).filter(|i| on(*i)) {
+        let p = d.xyz(i);
+        for a in 0..3 {
+            lo[a] = lo[a].min(p[a]);
+            hi[a] = hi[a].max(p[a]);
+        }
+    }
+    if lo[0] == usize::MAX {
+        return None;
+    }
+    let dim = [0, 1, 2].map(|a| hi[a] - lo[a] + 1);
+    let mut bits = vec![false; dim[0] * dim[1] * dim[2]];
+    for z in 0..dim[2] {
+        for y in 0..dim[1] {
+            for x in 0..dim[0] {
+                bits[x + dim[0] * (y + dim[1] * z)] = on(d.idx(lo[0] + x, lo[1] + y, lo[2] + z));
+            }
+        }
+    }
+    Some(AtlasPart {
+        key: FAR_SINK.into(),
+        lo,
+        dim,
+        bits,
+        bad: 0,
+        verts: 1,
+    })
 }
 
 /// Atlas ("çekme" yöntemi): kaslar yerleştirilmiş uzayda 1 mm'de voksellenir; NLM ızgarasının her gövde vokseli
@@ -657,12 +756,13 @@ pub fn split(d: Dims, rgb: &[u8], mask: &[u8], atlas: &[AtlasPart], p: SplitPara
 
 /// Kalite kapısı (13 Ara 2026): etiket hacmi atlas hacminin 0,5-2 katı ve atlasla örtüşme (Dice) >= 0,3 olan kas
 /// geçer. Atlasta karşılığı olmayan doku (VHF kalça/uyluk kasları, BodyParts3D'da eksik karın duvarı kasları, kol
-/// kayması) en yakın atlas kasına akıp onu şişiriyor; şişen kaslar güvenilmez sayılır.
+/// kayması) en yakın atlas kasına akıp onu şişiriyor; şişen kaslar güvenilmez sayılır. Boşaltım etiketleri
+/// (`is_sink`) hiçbir zaman geçmez: dosyaya yazılmazlar.
 pub fn quality_gate(st: &[Stat]) -> Vec<bool> {
     st.iter()
         .map(|s| {
             let ratio = s.labeled as f64 / s.atlas.max(1) as f64;
-            (0.5..=2.0).contains(&ratio) && s.dice() >= 0.3
+            !is_sink(&s.key) && (0.5..=2.0).contains(&ratio) && s.dice() >= 0.3
         })
         .collect()
 }
@@ -1116,6 +1216,64 @@ mod tests {
             s(100, 100, 100, 5),
         ]);
         assert_eq!(k, [true, false, false]);
+        // Boşaltım etiketi ölçüleri ne olursa olsun geçmez.
+        let mut sink = s(100, 100, 100, 80);
+        sink.key = "VHF:Left_Muscle_GluteusMaximus".into();
+        assert_eq!(quality_gate(&[sink]), [false]);
+        assert!(!is_sink("VHF:Left_Bone_Femur"));
+        assert!(!is_sink("MALE:FMA9628"));
+    }
+
+    #[test]
+    fn far_sink_skips_near_and_keep_out() {
+        // Tek sıra kas, 60 voksel: A 0..5, ön kol F 50..55. far 10: her atlas kasına >= 10 (15..=40); margin 14:
+        // F'ye ayrıca >= 14 (..=36).
+        let d = dims(60, 1, 1);
+        let mask = vec![MUSCLE; 60];
+        let part = |key: &str, lo: usize, n: usize| AtlasPart {
+            key: key.into(),
+            lo: [lo, 0, 0],
+            dim: [n, 1, 1],
+            bits: vec![true; n],
+            bad: 0,
+            verts: 1,
+        };
+        let atlas = [part("MALE:A", 0, 6), part("MALE:F", 50, 6)];
+        let s = far_sink(d, &mask, &atlas, |a| a.key == "MALE:F", 10, 14).unwrap();
+        assert!(is_sink(&s.key));
+        let on: Vec<usize> = (0..60).filter(|x| s.contains([*x, 0, 0])).collect();
+        assert_eq!(on.first(), Some(&15));
+        assert_eq!(on.last(), Some(&36));
+        assert_eq!(on.len(), 22);
+    }
+
+    #[test]
+    fn sink_absorbs_tissue_outside_atlas() {
+        // Tek sıra kas: 0..10 kas A'nın atlası, 30..40 boşaltım atlası, arası atlassız. Boşaltım yokken A atlas
+        // dışına `max_out` kadar taşar; varken ortadaki doku ikiye paylaşılır.
+        let d = dims(40, 1, 1);
+        let rgb = vec![150u8, 40, 40].repeat(40);
+        let mask = vec![MUSCLE; 40];
+        let part = |key: &str, lo: usize, n: usize| AtlasPart {
+            key: key.into(),
+            lo: [lo, 0, 0],
+            dim: [n, 1, 1],
+            bits: vec![true; n],
+            bad: 0,
+            verts: 1,
+        };
+        let p = SplitParams {
+            erode: 0,
+            ..SplitParams::default()
+        };
+        let a = part("MALE:FMA1", 0, 10);
+        let alone = split(d, &rgb, &mask, std::slice::from_ref(&a), p);
+        let grown = alone.iter().filter(|l| **l == 1).count();
+        assert_eq!(grown, 10 + p.max_out as usize);
+        let with = split(d, &rgb, &mask, &[a, part("VHF:Left_Muscle_X", 30, 10)], p);
+        let grown = with.iter().filter(|l| **l == 1).count();
+        assert!(grown < 10 + p.max_out as usize, "A {grown} voksel");
+        assert!(with[39] == 2);
     }
 
     #[test]
@@ -1191,7 +1349,8 @@ mod tests {
             mask_path.display()
         );
         // Atlas (önbellekli). Gövde: renk dokusu (maskeden bağımsız, önbellek her maskeyle geçerli).
-        let ac = big.join("atlas-v2.bin");
+        // v3: boşaltım etiketleri (VHF kalça/uyluk kasları) da atlasta.
+        let ac = big.join("atlas-v3.bin");
         let atlas = read_atlas_cache(&ac).unwrap_or_else(|| {
             let parts =
                 crate::cache::read_parts(&Path::new(DEBUG).join(crate::cache::PARTS)).unwrap();
@@ -1208,9 +1367,14 @@ mod tests {
             a
         });
         println!("{:.0} sn: atlas {} kas", el(), atlas.len());
-        // Güvenilmez köşesi çok olan kaslar dışarıda.
-        let (atlas, dropped): (Vec<_>, Vec<_>) =
-            atlas.into_iter().partition(|a| a.bad * 10 < a.verts);
+        // Güvenilmez köşesi çok olan kaslar dışarıda (boşaltım etiketleri hariç: bkz. `is_sink`).
+        let (atlas, dropped): (Vec<_>, Vec<_>) = atlas
+            .into_iter()
+            .partition(|a| is_sink(&a.key) || a.bad * 10 < a.verts);
+        println!(
+            "boşaltım etiketi {}",
+            atlas.iter().filter(|a| is_sink(&a.key)).count()
+        );
         let names: std::collections::HashMap<String, String> = {
             let j: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(PARTS_JSON).unwrap()).unwrap();
@@ -1239,6 +1403,35 @@ mod tests {
                 a.key,
                 name(&a.key)
             );
+        }
+        // Genel boşaltım (SINK_FAR=0 kapatır). Ön kol / el kasları ve çevresi dışarıda.
+        let far: u8 = std::env::var("SINK_FAR")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(12);
+        let margin: u8 = std::env::var("SINK_MARGIN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20);
+        let mut atlas = atlas;
+        if far > 0 {
+            const FOREARM: [&str; 16] = [
+                "carpi", "digit", "pollic", "palmar", "pronator", "supinator", "brachioradialis",
+                "interosse", "lumbrical", "retinacul", "anconeus", "hand", "wrist", "indicis",
+                "thenar", "forearm",
+            ];
+            let keep_out = |a: &AtlasPart| {
+                let n = name(&a.key).to_lowercase();
+                FOREARM.iter().any(|w| n.contains(w))
+            };
+            if let Some(s) = far_sink(d, &mask, &atlas, keep_out, far, margin) {
+                println!(
+                    "{:.0} sn: genel boşaltım {} voksel (far {far}, margin {margin})",
+                    el(),
+                    s.count()
+                );
+                atlas.push(s);
+            }
         }
         // Parametre denemesi: SPLIT_MAX_OUT, SPLIT_ERODE, SPLIT_OUT, SPLIT_PALE, SPLIT_GRAD (yoksa varsayılan).
         let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
@@ -1280,6 +1473,11 @@ mod tests {
         let st = stats(d, &mask, &atlas, &label);
         let muscle = mask.iter().filter(|c| **c == MUSCLE).count();
         let lab = label.iter().filter(|l| **l != 0).count();
+        let sunk = label
+            .iter()
+            .filter(|l| **l != 0 && is_sink(&atlas[**l as usize - 1].key))
+            .count();
+        println!("boşaltıma giden kas voksel {sunk}");
         println!(
             "kas voksel {muscle}, etiketli {lab}, etiketsiz kas oranı {:.1}%",
             100.0 * (muscle - lab) as f64 / muscle as f64
@@ -1301,7 +1499,10 @@ mod tests {
             );
         }
         std::fs::write(b.join(format!("stats{tag}.tsv")), tsv).unwrap();
-        let big: Vec<&Stat> = st.iter().filter(|s| s.atlas_muscle >= 3000).collect();
+        let big: Vec<&Stat> = st
+            .iter()
+            .filter(|s| s.atlas_muscle >= 3000 && !is_sink(&s.key))
+            .collect();
         let mut dices: Vec<f64> = big.iter().map(|s| s.dice()).collect();
         dices.sort_by(f64::total_cmp);
         println!(
@@ -1325,7 +1526,7 @@ mod tests {
         }
         let zero: Vec<String> = st
             .iter()
-            .filter(|s| s.labeled == 0 && s.atlas > 0)
+            .filter(|s| s.labeled == 0 && s.atlas > 0 && !is_sink(&s.key))
             .map(|s| name(&s.key))
             .collect();
         println!("hiç etiket almayan {}: {zero:?}", zero.len());
