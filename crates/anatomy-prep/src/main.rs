@@ -1039,11 +1039,19 @@ fn add_nlm_muscles(
         parent: None,
         part: None,
     }];
+    let mut rejected = Vec::new();
     let mut fmas = BTreeSet::new();
     let mut report = Vec::new();
     for s in nlm_muscles::surfaces(&labels, &map, frames) {
         let fma = nlm_muscles::fma_of(&s.key).to_owned();
         let key = format!("NLM:{fma}");
+        // Gerilmiş üçgen (> 20 mm kenar) %1'i aşarsa kas reddedilir (erkekten uyarlanan kalır); azsa atılır.
+        let (indices, stretched) = nlm_muscles::drop_stretched(&s.positions, &s.indices, 0.02);
+        let tris = s.indices.len() / 3;
+        if stretched * 100 > tris {
+            rejected.push(format!("{fma} ({stretched}/{tris})"));
+            continue;
+        }
         if !fmas.insert(fma.clone()) {
             eprintln!("uyarı: NLM etiketi iki kez: {}, ikincisi atlandı", s.key);
             continue;
@@ -1051,7 +1059,7 @@ fn add_nlm_muscles(
         let mut part = ObjPart {
             file_id: fma.clone(),
             positions: s.positions,
-            indices: s.indices,
+            indices,
             concept: Some(key.clone()),
             ..Default::default()
         };
@@ -1082,6 +1090,13 @@ fn add_nlm_muscles(
         start.elapsed().as_secs_f32(),
         report.join(", ")
     );
+    if !rejected.is_empty() {
+        println!(
+            "NLM kasları: {} kas gerilmiş üçgen yüzünden reddedildi (erkekten uyarlanan kalır): {}",
+            rejected.len(),
+            rejected.join(", ")
+        );
+    }
     Ok(fmas)
 }
 

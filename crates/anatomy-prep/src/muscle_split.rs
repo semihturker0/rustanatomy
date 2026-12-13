@@ -655,6 +655,18 @@ pub fn split(d: Dims, rgb: &[u8], mask: &[u8], atlas: &[AtlasPart], p: SplitPara
     label
 }
 
+/// Kalite kapısı (13 Ara 2026): etiket hacmi atlas hacminin 0,5-2 katı ve atlasla örtüşme (Dice) >= 0,3 olan kas
+/// geçer. Atlasta karşılığı olmayan doku (VHF kalça/uyluk kasları, BodyParts3D'da eksik karın duvarı kasları, kol
+/// kayması) en yakın atlas kasına akıp onu şişiriyor; şişen kaslar güvenilmez sayılır.
+pub fn quality_gate(st: &[Stat]) -> Vec<bool> {
+    st.iter()
+        .map(|s| {
+            let ratio = s.labeled as f64 / s.atlas.max(1) as f64;
+            (0.5..=2.0).contains(&ratio) && s.dice() >= 0.3
+        })
+        .collect()
+}
+
 /// Geçici kas maskesi (A'nınki gelene kadar): renk eşiği + BT (hizalamayla) yağ / kemik dışlama. `ct_at`: LPS mm ->
 /// ham BT değeri (dışarıda None).
 pub fn temp_mask(
@@ -1090,6 +1102,23 @@ mod tests {
     /// Ortam: `MASK` (varsayılan: geçici maske, yoksa üretilir), `OUT` (varsayılan `derived/labels.bin`),
     /// `TAG` (görüntü / ölçüm adı eki).
     #[test]
+    fn gate_rejects_swollen_and_misplaced() {
+        let s = |labeled: usize, atlas: usize, atlas_muscle: usize, both: usize| Stat {
+            key: String::new(),
+            labeled,
+            atlas,
+            atlas_muscle,
+            both,
+        };
+        let k = quality_gate(&[
+            s(100, 100, 100, 80),
+            s(300, 100, 100, 90),
+            s(100, 100, 100, 5),
+        ]);
+        assert_eq!(k, [true, false, false]);
+    }
+
+    #[test]
     #[ignore]
     fn muscle_split_real() {
         let t = std::time::Instant::now();
@@ -1211,14 +1240,42 @@ mod tests {
                 name(&a.key)
             );
         }
-        let p = SplitParams::default();
+        // Parametre denemesi: SPLIT_MAX_OUT, SPLIT_ERODE, SPLIT_OUT, SPLIT_PALE, SPLIT_GRAD (yoksa varsayılan).
+        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
+        let mut p = SplitParams::default();
+        if let Some(v) = env("SPLIT_MAX_OUT") {
+            p.max_out = v as u8;
+        }
+        if let Some(v) = env("SPLIT_ERODE") {
+            p.erode = v as usize;
+        }
+        p.out = env("SPLIT_OUT").unwrap_or(p.out);
+        p.pale = env("SPLIT_PALE").unwrap_or(p.pale);
+        p.grad = env("SPLIT_GRAD").unwrap_or(p.grad);
         let label = split(d, &v.rgb, &mask, &atlas, p);
         println!("{:.0} sn: bölme bitti {p:?}", el());
         let keys: Vec<String> = atlas.iter().map(|a| a.key.clone()).collect();
         let out = std::env::var("OUT")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| Path::new(DERIVED).join("labels.bin"));
-        write_labels(&out, d, &keys, &label).unwrap();
+        // Kalite kapısı: tutarsız kaslar dosyaya yazılmaz (hatta erkekten uyarlanmış hali kalır).
+        let keep = quality_gate(&stats(d, &mask, &atlas, &label));
+        let gated: Vec<u16> = label
+            .iter()
+            .map(|l| {
+                if *l != 0 && keep[*l as usize - 1] {
+                    *l
+                } else {
+                    0
+                }
+            })
+            .collect();
+        println!(
+            "kalite kapısı: {} / {} kas geçti",
+            keep.iter().filter(|k| **k).count(),
+            keep.len()
+        );
+        write_labels(&out, d, &keys, &gated).unwrap();
         // Ölçümler.
         let st = stats(d, &mask, &atlas, &label);
         let muscle = mask.iter().filter(|c| **c == MUSCLE).count();

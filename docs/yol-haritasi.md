@@ -84,10 +84,12 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     `RUSTANATOMY_NLM_DIR`; yoksa hat eskisi gibi.
     Kas dokusu maskesi YAPILDI (13 Ara 2026, `nlm_tissue.rs`): kendi kendini eğiten Naive Bayes (tohumlar BT, atlas,
     HRA organları); çıktı `derived/tissue.bin` + `tissue-prob.bin`; gövde içi kas %25, belirsiz %10,5.
-    Kaslara bölme YARIM (`muscle_split.rs`: atlas -> ızgara, çok etiketli Dijkstra; derleniyor, birim testleri geçiyor;
-    gerçek veri koşusu oturum kesilince yarıda kaldı, `labels.bin` henüz yok). **Kalınan yer:** `muscle_split_real`
-    testini A'nın maskesiyle çalıştır (ön planda, parçalı), `derived/labels.bin` yaz; sonra tam hat + ekran
-    görüntüsü (hiçbiri doğrulanmadı).
+    Kaslara bölme İLK SÜRÜM (13 Ara 2026, `muscle_split.rs`): A'nın maskesiyle; kalite kapısı (etiket hacmi atlasın
+    0,5-2 katı ve Dice >= 0,3) 281 kastan 93'ünü geçirdi; hatta 88 kas `NLM:` olarak girdi (3'ü küçük, 2 sol ön kol
+    kası gerilmiş üçgen > %1 yüzünden reddedildi), kalanlar erkekten uyarlanmış. Ekran görüntüsüyle bakıldı (önden,
+    arkadan): bütünlük var, NLM kaslarının yüzeyi pürüzlü. **Kalınan yer / sıradaki:** (a) atlasta karşılığı olmayan
+    doku (VHF kalça/uyluk kasları, eksik karın duvarı kasları, baş-boyun) için "boşaltım" etiketleri: şişen kaslar
+    düzelir, kapıdan geçen sayısı artar; (b) yüzey yumuşatma (Taubin); (c) kollarda dönüşüm (el/ön kol frames).
     Ortak temel YAPILDI (13 Ara 2026): `frames.rs` (BT <-> yerleştirilmiş, en yakın kemik dönüşümlerinin harmanı;
     kemikte %95 1,7 mm, kasların %96,7'si gidiş-dönüşte < 2 mm; pelvis altı ve el içinde güvenilmez) ve `cache.rs`
     (`assets/debug/`: sadeleştirilmemiş kadın parçaları + `frames.json`; hat her çalıştığında yazılır).

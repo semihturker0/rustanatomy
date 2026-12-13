@@ -380,7 +380,13 @@ segmentasyon bizim işimiz (Andreassen alt beden için yapmış).
   %25, kemik %7, organ %20, belirsiz %10,5. Bilinen kusurlar: kollarda BT kayık (kemik yalnız renkten), yerinde
   olmayan bağırsak kıvrımları ve pelvis organları (uterus, vajina) kısmen kas, diyaframın organa komşu şeridi organ.
 - **Kaslara bölme** (`muscle_split.rs`, yarım): atlas -> BT -> ızgara, aşındırılmış atlas çekirdeklerinden çok
-  etiketli Dijkstra (maliyet: solukluk = fasya/yağ çizgisi, renk farkı, atlas dışı ceza). Gerçek veride sonuç yok.
+  etiketli Dijkstra (maliyet: solukluk = fasya/yağ çizgisi, renk farkı, atlas dışı ceza). Gerçek veri (13 Ara 2026,
+  varsayılan parametreler, atlas dışında en çok 15 adım): kas vokselinin %57,6'sı etiketsiz, büyük kaslarda Dice
+  ortanca 0,49; 148 büyük kastan 49'u atlasının 2 katından fazlasını alıyor (koksigeus 40x, lomber
+  intertransversarii 14x, farinks konstriktörleri 14x, ön kol 10x): atlasta karşılığı olmayan doku en yakın kasa
+  akıyor. Sınırı genişletmek (60, 250 adım) etiketsizi %34 / %2'ye indirdi ama şişmeyi artırdı (64 kas > 2x).
+  Kalite kapısı (`quality_gate`): 0,5-2x ve Dice >= 0,3; 93/281 kas geçti. Hat ayrıca gerilmiş üçgeni (> 20 mm
+  kenar) %1'i aşan kası reddeder (`nlm_muscles::drop_stretched`; sol ön kolda el/ön kol dönüşümü güvenilmez).
 - **Bölgesel ince hizalama** (13 Ara 2026, `nlm.rs`: `refine`, `NlmToCt`; sonuç `nlm-ince.json`). Küresel
   benzerliğin üstüne rijit düzeltmeler: gövde blok sınırının (n 1495; `a` kesitlerinde 1493-1497 boş) üstü ve altı
   ayrı, sağ/sol üst kol (humerus) ve ön kol (radius + ulna + el) ayrı. Bölge ağırlığı, noktanın bölge kemiklerine

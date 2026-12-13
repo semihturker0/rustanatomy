@@ -31,19 +31,20 @@ Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritas
 "Revizyon"); veri ayrıntıları `docs/veri-kaynaklari.md` 3.7.
 - Kadın beden kaynakları: HRA (organlar, deri), VHF bacak seti (Andreassen, `vhf.rs`), BoneHub iskeleti (`bonehub.rs`,
   `arm.rs`), kadının kendi BT'sinden hyoid ve kostal kıkırdaklar 1-10 (`ct.rs`, `costal.rs`, anahtar `CT:<FMA>`),
-  dirsekte görüş alanı dışı dilim bağışçıdan (`DONOR:` Utah humerusu, `MALE:` ön kol), üst gövde kasları şimdilik
-  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık").
+  dirsekte görüş alanı dışı dilim bağışçıdan (`DONOR:` Utah humerusu, `MALE:` ön kol), üst gövde kaslarının çoğu hâlâ
+  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık"); 88'i kadının kendi kesitlerinden (`NLM:`).
 - Üst gövde kasları kadının NLM renkli kesitlerinden (adım 3c) SÜRÜYOR: hizalama (`nlm.rs`, `NlmToCt`), kas dokusu
   maskesi (`nlm_tissue.rs`), yüzey ve hat bağlantısı (`nlm_muscles.rs`, `NLM:<FMA>`) hazır; kaslara bölme
-  (`muscle_split.rs`) yarım. Kalınan yer: yol haritası adım 3c. Ara veriler `data/raw/nlm-vhf/derived/`
-  (git dışı); kadın parçaları önbelleği `assets/debug/` (`cache.rs`, `frames.rs`), hat her çalışınca yazılır.
+  (`muscle_split.rs`) ilk sürüm: 88 kas NLM'den (kalite kapısı), kalanı erkekten. Kalınan yer: yol haritası
+  adım 3c. Ara veriler `data/raw/nlm-vhf/derived/` (git dışı); kadın parçaları önbelleği `assets/debug/` (`cache.rs`, `frames.rs`), hat her çalışınca yazılır.
 - Terimler: Japonca BodyParts3D listelerinden (`ja.rs`), Japonca font Noto Sans JP alt kümesi (`font.rs`,
   OFL); Türkçe tablo boş (kaynak kararı bekliyor).
 - Görüntüleyici: bevy 0.20.1 + bevy_egui 0.43.1 (sabit); seçim/ad/arama/katmanlar/X-ray, Beden: Erkek / Kadın.
   Panel notları: `MALE:`/`DONOR:` "yaklaşık", `CT:`/`NLM:` kaynak notu. Gölge çalışmıyor.
 - Görsel denetim: `--snapshot` + `scripts/snapshot.sh` (yazılımsal Vulkan, yavaş). Görsel değişikliği kullanıcıya
   göstermeden önce ekran görüntüsüyle kontrol et.
-- Hat ~15 dk (tam). Uzun işleri arka planda bırakma: oturum kapanınca ölüyor.
+- Hat ~15 dk (tam). Uzun işleri oturumdan bağımsız çalıştır (`setsid nohup ... &`, günlük dosyaya) ve kısa
+  aralıklarla denetle: oturum kapanınca arka plan işleri ölüyor.
 - Commit/push'u kullanıcı yapar: Claude commit atmaz, mesajı ve komutları verir.
 
 ## Git

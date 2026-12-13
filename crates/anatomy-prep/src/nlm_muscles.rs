@@ -357,6 +357,27 @@ pub fn surfaces(labels: &Labels, map: &NlmToCt, frames: &Frames) -> Vec<MuscleSu
     v
 }
 
+/// Gerilmiş üçgenler: yerleştirilmiş çerçevede (metre) bir kenarı `max_edge`'den uzun olanlar. `frames`'in güvenilmez
+/// olduğu yerde (el, ön kol, pelvis altı) komşu köşeler farklı kemiklerin dönüşümüyle taşınıp kas uzak bir yere
+/// gerilebiliyor (13 Ara 2026: sol ön kol kasları kalçaya uzanan yaprak). Döner: (kalan indeksler, atılan üçgen).
+pub fn drop_stretched(positions: &[[f32; 3]], indices: &[u32], max_edge: f32) -> (Vec<u32>, usize) {
+    let d2 = |a: u32, b: u32| {
+        let (p, q) = (positions[a as usize], positions[b as usize]);
+        (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f32>()
+    };
+    let lim = max_edge * max_edge;
+    let mut kept = Vec::with_capacity(indices.len());
+    let mut dropped = 0;
+    for t in indices.as_chunks::<3>().0 {
+        if d2(t[0], t[1]) > lim || d2(t[1], t[2]) > lim || d2(t[2], t[0]) > lim {
+            dropped += 1;
+        } else {
+            kept.extend_from_slice(t);
+        }
+    }
+    (kept, dropped)
+}
+
 /// Etiket anahtarındaki FMA (`MALE:FMA9628` -> `FMA9628`; öneksiz anahtar olduğu gibi).
 pub fn fma_of(key: &str) -> &str {
     key.rsplit(':').next().unwrap_or(key)
@@ -397,6 +418,18 @@ mod tests {
             keys: vec!["MALE:FMA1".into(), "MALE:FMA2".into()],
             data,
         }
+    }
+
+    #[test]
+    fn stretched_triangles_are_dropped() {
+        let p = [
+            [0.0, 0.0, 0.0],
+            [0.001, 0.0, 0.0],
+            [0.0, 0.001, 0.0],
+            [0.5, 0.0, 0.0],
+        ];
+        let (k, n) = drop_stretched(&p, &[0, 1, 2, 0, 1, 3], 0.02);
+        assert_eq!((k, n), (vec![0, 1, 2], 1));
     }
 
     #[test]
