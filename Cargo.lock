@@ -146,6 +146,7 @@ dependencies = [
  "anyhow",
  "flate2",
  "gltf-json",
+ "png",
  "read-fonts 0.47.0",
  "serde",
  "serde_json",

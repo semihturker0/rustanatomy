@@ -22,6 +22,7 @@ mod glb;
 mod hra;
 mod icp;
 mod ja;
+mod nlm;
 mod obj;
 mod simplify;
 mod stl;

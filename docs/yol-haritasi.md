@@ -71,6 +71,11 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     taşınır; `CT:FMA52749`, yaklaşık değil, panelde "kaynak: bu kadının BT'sinden". Erkek hyoid artık alınmaz.
     Açık soru (hocalara): bir büyük boynuzun ucunda ayrı küçük adacık var; boynuz ucu tüberkülü mü, triticeous
     kıkırdak mı, doğrulanmadı.
+  - [ ] adım 3c: üst gövde kasları kadının kendi renkli kesitlerinden (NLM). Plan: (1) kesitleri BT'ye hizala
+    **YAPILDI** (13 Ara 2026, `nlm.rs`, dış yüzey ICP, rms 3,8 mm; kemik bindirmesiyle bakıldı); (2) kas dokusu
+    maskesi (renk + doku + HRA organlarını dışla); (3) erkekten uyarlanan kasları önbilgi alıp kas dokusunu kaslara
+    böl (yarışmalı büyütme, fasya/yağ çizgileri sınır); (4) yüzey, `CT:`/`NLM:` anahtarı, yaklaşık değil ama
+    sınırlar uzman kontrolü ister. Gerekirse bölgesel ince hizalama (kollar, blok sınırları).
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).

@@ -362,6 +362,15 @@ segmentasyon bizim işimiz (Andreassen alt beden için yapmış).
   `NLM_VHF=1 scripts/fetch-data.sh`). NLM özet değeri yayımlamıyor; tamlık dosya sayısı ve PNG başlığıyla denetlendi.
   abdomen `avf1492b`-`avf1497b` arası 16 dosya sunucuda birbirinin aynısı 7 KB'lık PNG (boş kesit olmalı,
   doğrulanmadı; kaynakta eksik).
+- **BT'ye hizalama** (13 Ara 2026, `anatomy-prep/src/nlm.rs`, şimdilik yalnız test): her n için `a` kesiti, 4x4 piksel
+  ortalaması; gövde dış yüzeyi (doku = kırmızı baskın, kenardan dolgu) ile BT gövde yüzeyi (ham > 600; BT görüş alanı
+  sınırına 8 mm'den yakın noktalar atılır) arasında benzerlik ICP'si. Eksen yönleri görüntülerden: görüntü x =
+  LPS +x, görüntü y = LPS -y, n = -z. Sonuç: rms 3,8 mm, ölçek 1,0138 (piksel **0,3345 mm**, NLM'nin 0,33'üne
+  yakın; ölçek eşyönlü varsayıldı, kesit aralığı ayrıca ölçülmedi), başlangıca göre 1,8° dönme; k ~ 2752 - 1,014 n.
+  BT kemiği kesitlerin üstüne bindirildi (n 1100 kafatası, 1300 omuz, 1550 göğüs, 1850 kalça): kemikler üst üste,
+  sapma birkaç mm (ölçülmedi). Blok sınırı n ~1490 civarında (kesik çizgi + boş kesitler).
+- Renk sınıfı denemesi: basit eşikle koyu kasların bir kısmı kaçıyor, karaciğer kas gibi kırmızı. Kas ayrımı için
+  renk + doku dokusu + HRA organ maskeleri + erkekten uyarlanan kaslar (önbilgi) birlikte gerekecek.
 
 **Kadın pelvik taban SSM** (Mendeley `10.17632/75vnsc24wk.1`, CC BY 4.0, DataCite'tan okundu; kullanıcı indirdi):
 `data/raw/pelvic-floor-ssm/`, 4 ortalama VTK (48 kadın MR'ından) + PC skorları; SHA-256'lar Mendeley API'siyle aynı.
