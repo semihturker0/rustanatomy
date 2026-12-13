@@ -32,10 +32,10 @@ Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritas
 - Kadın beden kaynakları: HRA (organlar, deri), VHF bacak seti (Andreassen, `vhf.rs`), BoneHub iskeleti (`bonehub.rs`,
   `arm.rs`), kadının kendi BT'sinden hyoid ve kostal kıkırdaklar 1-10 (`ct.rs`, `costal.rs`, anahtar `CT:<FMA>`),
   dirsekte görüş alanı dışı dilim bağışçıdan (`DONOR:` Utah humerusu, `MALE:` ön kol), üst gövde kaslarının çoğu hâlâ
-  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık"); 88'i kadının kendi kesitlerinden (`NLM:`).
+  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık"); 44'ü kadının kendi kesitlerine uydurulmuş (`NLM:`).
 - Üst gövde kasları kadının NLM renkli kesitlerinden (adım 3c) SÜRÜYOR: hizalama (`nlm.rs`, `NlmToCt`), kas dokusu
   maskesi (`nlm_tissue.rs`), yüzey ve hat bağlantısı (`nlm_muscles.rs`, `NLM:<FMA>`) hazır; kaslara bölme
-  (`muscle_split.rs`) ilk sürüm: 88 kas NLM'den (kalite kapısı), kalanı erkekten. Kalınan yer: yol haritası
+  (`muscle_split.rs`, kalite kapısı) ve şablon uydurma (`fit_template.rs`): 44 kas NLM, kalanı erkekten. Kalınan yer: yol haritası
   adım 3c. Ara veriler `data/raw/nlm-vhf/derived/` (git dışı); kadın parçaları önbelleği `assets/debug/` (`cache.rs`, `frames.rs`), hat her çalışınca yazılır.
 - Terimler: Japonca BodyParts3D listelerinden (`ja.rs`), Japonca font Noto Sans JP alt kümesi (`font.rs`,
   OFL); Türkçe tablo boş (kaynak kararı bekliyor).

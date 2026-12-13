@@ -277,6 +277,17 @@ hibeler; 3. turda engellenen siteler `veri-erisim-mcp` aracıyla API'ler üzerin
     (sonuçlar JavaScript ile, araçla yakalanamadı); NIH 3D `3DPX-016838` kaynak verisi; Zenodo 18705106 README
     (PDF) ve demografi CSV'si (1 GB zip içinde).
 
+**4. tur (13 Ara 2026, eksikler için; yalnız sayfa/API okundu, lisanslar kaynağından):** kadın kol/ön kol/el, karın
+duvarı ve pelvik taban için hazır açık 3B kas ağı bulunamadı. Uygulanabilir araçlar: MuscleMap v1.4 ağırlıkları MIT
+(Zenodo 10.5281/zenodo.21929873; sırt/omuz kasları; eğitim verisinin lisansı okunmadı); TotalSegmentator'ın
+Apache-2.0 görevleri `abdominal_muscles` (rectus, oblikler; T4-L4), `oculomotor_muscles`, `headneck_muscles`,
+`head_muscles` (README: "less robustly"; NC olanlar kullanılamaz). İkisi de Python: kullanmadan önce kullanıcıya
+sorulacak. Dil iç kasları OSF `wt9fc` CC0 1.0 (Ribeiro vd. 2025, doi 10.1038/s41597-025-05092-8; voksel). Rotator
+manşet ağları ve yapışma yerleri Zenodo 14063538 CC BY 4.0 (insan örnek sayısı/cinsiyeti doğrulanmadı). Yöntem
+emsali: Otake vd. MICCAI 2018 (doi 10.1007/978-3-030-00928-1_79), kriyosekşın kas şablonunu hasta
+segmentasyonuna esnek kaydetme. Türkçe terimler için açık lisanslı kaynak yine yok. Benzer proje: Anatomia Turcica
+(github.com/mertuil/Anatomia-Turcica, CC BY-SA; Türkçe adları "tüm hakları saklıdır").
+
 ### 3.7 İndirilen yeni veriler: dosyalara bakılarak doğrulananlar (12 Ara 2026)
 
 Hepsi `scripts/fetch-data.sh` ile, sürüm sabit, özet kontrollü (`check`).

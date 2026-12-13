@@ -90,6 +90,13 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     arkadan): bütünlük var, NLM kaslarının yüzeyi pürüzlü. **Kalınan yer / sıradaki:** (a) atlasta karşılığı olmayan
     doku (VHF kalça/uyluk kasları, eksik karın duvarı kasları, baş-boyun) için "boşaltım" etiketleri: şişen kaslar
     düzelir, kapıdan geçen sayısı artar; (b) yüzey yumuşatma (Taubin); (c) kollarda dönüşüm (el/ön kol frames).
+    Şablon uydurma YAPILDI (13 Ara 2026, `fit_template.rs`): kapıdan geçen kasın erkek hali şablon, kadının NLM
+    yüzeyi hedef; benzerlik ICP + esnek ICP (iki yönlü, normal uyumlu eşleşme, Laplace düzgünleştirilmiş yer değiştirme,
+    sertlik 30 -> 4 tur), sonda Taubin. Kabul: ileri <= 2,5 mm, geri <= 5 mm, hacim oranı 0,5-2. 90 adaydan 44 kas
+    `NLM:` oldu (kabul edilenlerde hacim oranı ortanca 0,95; normal uyumu olmadan yaprak kaslar çöküyordu, 34 kas);
+    46 ret (27 ileri uyum: çoğu ön kol/el; 13 geri kapsama; 15 hacim). Yüzey artık şablon ağı: pürüzsüz, tek parça
+    (ekran görüntüsüyle bakıldı). Kalan: trapez gibi geniş yapraklarda kırışıklık, komşu kaslarla bindirme; ön kol.
+    Önbellek (`assets/debug`) artık NLM uydurmasından önce yazılır (saf erkek şablonlar; `nlm_fit_real` testi).
     Ortak temel YAPILDI (13 Ara 2026): `frames.rs` (BT <-> yerleştirilmiş, en yakın kemik dönüşümlerinin harmanı;
     kemikte %95 1,7 mm, kasların %96,7'si gidiş-dönüşte < 2 mm; pelvis altı ve el içinde güvenilmez) ve `cache.rs`
     (`assets/debug/`: sadeleştirilmemiş kadın parçaları + `frames.json`; hat her çalıştığında yazılır).
