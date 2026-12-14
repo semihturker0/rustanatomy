@@ -117,6 +117,30 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     Ortak temel YAPILDI (13 Ara 2026): `frames.rs` (BT <-> yerleştirilmiş, en yakın kemik dönüşümlerinin harmanı;
     kemikte %95 1,7 mm, kasların %96,7'si gidiş-dönüşte < 2 mm; pelvis altı ve el içinde güvenilmez) ve `cache.rs`
     (`assets/debug/`: sadeleştirilmemiş kadın parçaları + `frames.json`; hat her çalıştığında yazılır).
+    Kol ve dirsek düzeltmeleri YAPILDI (14 Ara 2026; `adapt.rs`, `arm.rs`, `frames.rs`):
+    - Uyarlama çapaları: ölçek kapısı (gövdeye göre ±%15, 7 değer taranır; sağ kol kemikleri 0,44-0,53'e
+      çöküyordu), iki yönlü uzaklık, görüş alanı dışı dolgular hedefe eklenir, uzun kemikte proksimal uç hizalı
+      başlangıç (sağ ulna 17,2 -> 5,6 mm) ve 30°'lik dönme taraması.
+    - Çift kuaterniyon (DQS) harmanı varsayılan (`ADAPT_DQS=0` doğrusal).
+    - `arm::fit`: dirsek yalnız menteşe ekseninde bükülür, eklem humerusun eklem yüzünde (önce ~3 cm aşağıdaydı,
+      dirsek yerinden çıkıktı); omuzda kendi ekseninde dönme, inceltmede menteşe + humerus dönmesi. Sağ
+      humerus/ulna göreli dönmesi 68° -> 17°.
+    - `frames.rs`: dolgular kendi kemiğinin dönüşümüyle. Bölme atlası v5 (`atlas-v5.bin`); kemik yerleşimi
+      değişince atlas eskir, yeniden kurulmalı.
+    - Deri içine çekme (`SkinField::pull_inside`): kas köşeleri derinin 1 mm içine, itme komşulara yayılır;
+      deri dışı %10'u aşan kas 43 -> 0. Kas başına deri dışı ölçüsü hatta yazılır.
+    - Sonuç (14 Ara): erkek kas binmesi ortanca %12,5, `NLM:` 65 kas, ön kolda 8/42.
+    Omuz kuşağı (15 Ara 2026, `bonehub.rs` adım 5a): kemiklerin deri dışı ölçüsü
+    (`bone_skin_audit`) yalnız BoneHub omuz kuşağı ve ellerin taştığını gösterdi (CT/HRA/VHF kemikleri içeride);
+    kuşak yukarı-öne 2-3 cm taşıyordu (`shoulder_skin_dir`; BT'de omuzlar öne alınmış). Clavicula + scapula +
+    humerus başı sternoklavikular eklem etrafında deri içine döner: sol 22°, sağ 18°, deri dışı %27/%20 -> %0;
+    deltoidler kendiliğinden içeride. **Ama sağ kol bozuldu** (`arm_change_diag`): sağ humerus kendi ekseninde
+    ~90° başka çözüme atladı, dirsek dolguları %9 -> %89 deri dışı (olecranon yana-arkaya taşıyor); `NLM:` 65 -> 54
+    (eski atlas), binme %12,5 -> %15,5. Neden: `arm::fit` dolguları görmüyor (dolgular yerleştirmeden sonra
+    üretiliyor; sağ ulnanın %75'i görüş alanı dışında), humerus dönmesi zayıf belirleniyor.
+    **Kalınan yer / sıradaki:** (1) dolguları BT çerçevesinde üretip `arm::fit` deri cezasına katmak, hattı
+    çalıştırmak; (2) el kararsızlığı (el inceltmesi eli içeri sokamıyor, deri dışı %17 -> %30); (3) atlası yeniden
+    kurup bölmeyi çalıştırmak; (4) binme, ham kalan parçalar (92), ön kol NLM, baş-boyun şişmesi, trapez kırışığı.
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).
