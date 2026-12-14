@@ -165,6 +165,14 @@ impl Frames {
         w
     }
 
+    /// Ham çerçevedeki bir noktanın kemik ağırlıkları (kemik anahtarı, ağırlık), büyükten küçüğe (teşhis için).
+    pub fn raw_weights(&self, p: V3) -> Vec<(&str, f64)> {
+        let mut w: Vec<(&str, f64)> =
+            self.weights(&self.raw, p).into_iter().map(|(b, w)| (self.keys[b].as_str(), w)).collect();
+        w.sort_by(|a, b| b.1.total_cmp(&a.1));
+        w
+    }
+
     /// Ham BT çerçevesi (glTF eksenleri, metre) -> yerleştirilmiş.
     pub fn raw_to_placed(&self, p: V3) -> V3 {
         let mut out = [0.0; 3];

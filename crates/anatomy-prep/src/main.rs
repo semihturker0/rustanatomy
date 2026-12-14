@@ -406,6 +406,7 @@ fn main() -> Result<()> {
         if let (true, Some(frames)) = (with_bonehub, &female_frames) {
             add_nlm_muscles(&nlm_dir(&raw_root), frames, &mut nodes, &mut systems_of)?;
         }
+        skin_outside_report(&nodes, &systems_of);
         let info: BTreeMap<&str, &hra::HraNode> =
             nodes.iter().map(|n| (n.key.as_str(), n)).collect();
 
@@ -842,11 +843,25 @@ fn add_bonehub<'m>(
         println!("kostal kıkırdak (BT): {}", report.join(", "));
     }
     // BT <-> yerleştirilmiş dönüşüm (frames.rs): her BoneHub kemiğinin dönüşümü + ham çerçevede yüzey örnekleri.
+    // Görüş alanı dışı dolgular da ait oldukları kemiğin dönüşümüyle ayrı girdi olarak (14 Ara 2026): yoksa dirseğin
+    // altındaki doku humerusla taşınıp deriden taşıyordu (sağ brachioradialis yüzeyinin %43'ü dışarıda; dışarıdaki
+    // köşelerin %75'inde humerus baskın).
+    let fill_bone = |key: &str| -> Option<String> {
+        let (_, rest) = key.split_once(':')?;
+        let (what, side) = rest.split_once("_outside_ct_")?;
+        Some(format!("BH:{}_{side}", what.to_uppercase()))
+    };
     let frames = frames::Frames::new(
         placed
             .iter()
             .filter_map(|p| {
-                let t = p.from_raw?;
+                let t = match p.from_raw {
+                    Some(t) => t,
+                    None => {
+                        let bone = fill_bone(&p.key)?;
+                        placed.iter().find(|b| b.key == bone)?.from_raw?
+                    }
+                };
                 let inv = t.inverse();
                 let pts = p
                     .part
@@ -1101,6 +1116,47 @@ fn nlm_dir(raw_root: &Path) -> PathBuf {
 /// aynı kasın erkekten uyarlanmış hali (`MALE:<FMA>`, önce `add_male_adapted` ekler) şablon olup hedefe uydurulur
 /// (`fit_template.rs`). Uyum iyiyse düğüm `NLM:<FMA>` olur (yaklaşık değil; panelde "kaynak: bu kadının renkli
 /// kesitlerinden"), değilse erkek hali kalır. Döner: dönüştürülen FMA'lar. Dosyalar yoksa hiçbir şey yapmaz.
+/// Kas başına deri dışı oranı (14 Ara 2026): köşelerin kadın derisinin (`HRA:VH_F_skin`) 2 mm'den fazla dışında
+/// kalan payı. Kaynak başına (`NLM:` / `MALE:`) ortanca, %10'u aşan sayısı ve en kötüler yazdırılır.
+fn skin_outside_report(nodes: &[hra::HraNode], systems: &BTreeMap<String, System>) {
+    let Some(skin) = nodes.iter().find(|n| n.key == "HRA:VH_F_skin").and_then(|n| n.part.as_ref()) else {
+        return;
+    };
+    let field = arm::SkinField::new(skin);
+    for src in ["NLM:", "MALE:"] {
+        let mut rows: Vec<(f64, &str)> = nodes
+            .iter()
+            .filter(|n| n.key.starts_with(src) && systems.get(&n.key) == Some(&System::Muscular))
+            .filter_map(|n| {
+                let p = n.part.as_ref()?;
+                let out = p
+                    .positions
+                    .iter()
+                    .filter(|q| field.depth(q.map(f64::from)) < -0.002)
+                    .count();
+                Some((out as f64 / p.positions.len().max(1) as f64, n.key.as_str()))
+            })
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut v: Vec<f64> = rows.iter().map(|r| r.0).collect();
+        v.sort_by(f64::total_cmp);
+        println!(
+            "deri dışı ({src} {} kas, 2 mm'den dışarıda köşe): ortanca {:.1}%, %10'u aşan {}; en kötü: {}",
+            rows.len(),
+            v[v.len() / 2] * 100.0,
+            rows.iter().filter(|r| r.0 > 0.1).count(),
+            rows.iter()
+                .take(10)
+                .map(|r| format!("{} {:.0}%", r.1, r.0 * 100.0))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+}
+
 fn add_nlm_muscles(
     dir: &Path,
     frames: &frames::Frames,
@@ -2327,6 +2383,56 @@ mod tests {
         let out = root.join("data/raw/nlm-vhf/derived/muscle-split-work/onkol.png");
         write_rgb_png(&out, w, h, &px);
         println!("yazıldı: {}", out.display());
+    }
+
+    /// NLM kas yüzeyinin (kesitten, uydurmadan önce) deri dışı köşelerinin hangi kemik dönüşümüyle taşındığı
+    /// (`frames.rs`, ham BT çerçevesinde en yakın kemikler). Varsayılan sağ brachioradialis; `FMA=` ile başka kas.
+    /// İçerideki ve dışarıdaki köşeler için baskın kemik sayımı ve ortalama ağırlık.
+    /// `cargo test --release -p anatomy-prep -- --ignored nlm_frames_diag --nocapture`.
+    #[test]
+    #[ignore]
+    fn nlm_frames_diag() {
+        let fma = std::env::var("FMA").unwrap_or_else(|_| "FMA38486".into());
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dbg = root.join("assets/debug");
+        let dir = root.join("data/raw/nlm-vhf/derived");
+        let frames = frames::Frames::read(&dbg.join(cache::FRAMES)).unwrap();
+        let parts = cache::read_parts(&dbg.join(cache::PARTS)).unwrap();
+        let skin = parts.iter().find(|p| p.key == "HRA:VH_F_skin").unwrap();
+        let field = arm::SkinField::new(&ObjPart {
+            positions: skin.positions.clone(),
+            indices: skin.indices.clone(),
+            ..Default::default()
+        });
+        let map = nlm::NlmToCt::read(&dir.join("nlm-ince.json")).unwrap();
+        let mut labels = nlm_muscles::Labels::read(&dir.join("labels.bin")).unwrap();
+        labels.fill_empty_slices();
+        let surf = nlm_muscles::surfaces(&labels, &map, &frames)
+            .into_iter()
+            .find(|s| s.key == format!("MALE:{fma}"))
+            .expect("yüzey yok");
+        let mut stats: BTreeMap<(bool, String), (usize, f64)> = BTreeMap::new();
+        let (mut n_out, mut n) = (0, 0);
+        for q in &surf.positions {
+            let q = q.map(f64::from);
+            let out = field.depth(q) < -0.002;
+            let raw = ct::lps_mm_to_raw(frames.placed_to_ct(q)).map(f64::from);
+            let w = frames.raw_weights(raw);
+            let Some((k, wt)) = w.first() else { continue };
+            let e = stats.entry((out, k.to_string())).or_default();
+            e.0 += 1;
+            e.1 += wt;
+            n += 1;
+            n_out += out as usize;
+        }
+        println!("{fma}: {} köşe, deri dışı {:.1}%", n, 100.0 * n_out as f64 / n.max(1) as f64);
+        for ((out, k), (c, wsum)) in &stats {
+            println!(
+                "  {} baskın {k}: {c} köşe, ortalama ağırlık {:.2}",
+                if *out { "dışarıda" } else { "içeride " },
+                wsum / *c as f64
+            );
+        }
     }
 
     /// Sağ ön kol, kaynağa göre renkli (14 Ara 2026, şişkinlik teşhisi). NLM uydurması önbellekten burada
