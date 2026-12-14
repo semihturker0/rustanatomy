@@ -529,6 +529,8 @@ pub struct Skin {
     grid: Grid,
     labels: Vec<usize>,
     transforms: Vec<Similarity>,
+    /// Çift kuaterniyonlu harmanlama (`ADAPT_DQS=1`); yoksa doğrusal.
+    pub dual: bool,
 }
 
 impl Skin {
@@ -553,6 +555,7 @@ impl Skin {
             grid: Grid::new(pts, 0.01),
             labels,
             transforms,
+            dual: std::env::var("ADAPT_DQS").is_ok_and(|v| v == "1"),
         }
     }
 
@@ -583,6 +586,10 @@ impl Skin {
             return (self.transforms[0].apply(p), 0);
         }
         let dominant = best[0].0;
+        if self.dual {
+            let ws: Vec<(usize, f64)> = best.iter().map(|(l, d2)| (*l, 1.0 / (d2 + 1e-4).powi(2))).collect();
+            return (dq_blend(&self.transforms, &ws, p), dominant);
+        }
         let mut acc = [0.0; 3];
         let mut wsum = 0.0;
         for (l, d2) in best {
@@ -595,6 +602,81 @@ impl Skin {
         }
         (acc.map(|x| x / wsum), dominant)
     }
+}
+
+type Quat = [f64; 4];
+
+fn qmul(a: Quat, b: Quat) -> Quat {
+    [
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+    ]
+}
+
+fn qconj(a: Quat) -> Quat {
+    [a[0], -a[1], -a[2], -a[3]]
+}
+
+fn qrotate(q: Quat, v: V3) -> V3 {
+    let r = qmul(qmul(q, [0.0, v[0], v[1], v[2]]), qconj(q));
+    [r[1], r[2], r[3]]
+}
+
+fn quat_from_rot(r: &[[f64; 3]; 3]) -> Quat {
+    let t = r[0][0] + r[1][1] + r[2][2];
+    let q = if t > 0.0 {
+        let s = (t + 1.0).sqrt() * 2.0;
+        [0.25 * s, (r[2][1] - r[1][2]) / s, (r[0][2] - r[2][0]) / s, (r[1][0] - r[0][1]) / s]
+    } else if r[0][0] > r[1][1] && r[0][0] > r[2][2] {
+        let s = (1.0 + r[0][0] - r[1][1] - r[2][2]).sqrt() * 2.0;
+        [(r[2][1] - r[1][2]) / s, 0.25 * s, (r[0][1] + r[1][0]) / s, (r[0][2] + r[2][0]) / s]
+    } else if r[1][1] > r[2][2] {
+        let s = (1.0 + r[1][1] - r[0][0] - r[2][2]).sqrt() * 2.0;
+        [(r[0][2] - r[2][0]) / s, (r[0][1] + r[1][0]) / s, 0.25 * s, (r[1][2] + r[2][1]) / s]
+    } else {
+        let s = (1.0 + r[2][2] - r[0][0] - r[1][1]).sqrt() * 2.0;
+        [(r[1][0] - r[0][1]) / s, (r[0][2] + r[2][0]) / s, (r[1][2] + r[2][1]) / s, 0.25 * s]
+    };
+    let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
+    q.map(|x| x / n)
+}
+
+/// Çift kuaterniyonlu harmanlama (Kavan 2008), ölçekli dönüşümler için: ölçek ağırlıklı ortalamayla önden
+/// uygulanır; her çapanın ölçek farkı (s - s̄) R p ötelemesine katılır, böylece tek çapada sonuç dönüşümün
+/// kendisi. Doğrusal harmanlamanın aksine büyük dönme farkında hacmi çökertmez.
+fn dq_blend(transforms: &[Similarity], ws: &[(usize, f64)], p: V3) -> V3 {
+    let wsum: f64 = ws.iter().map(|x| x.1).sum();
+    let sbar: f64 = ws.iter().map(|(l, w)| w * transforms[*l].scale).sum::<f64>() / wsum;
+    let x = p.map(|v| v * sbar);
+    let (mut br, mut bd) = ([0.0; 4], [0.0; 4]);
+    let mut first: Option<Quat> = None;
+    for &(l, w) in ws {
+        let s = &transforms[l];
+        let mut qr = quat_from_rot(&s.rot);
+        let ds = s.scale - sbar;
+        let extra = [0, 1, 2].map(|i| (0..3).map(|j| s.rot[i][j] * ds * p[j]).sum::<f64>());
+        let t = [0, 1, 2].map(|i| s.trans[i] + extra[i]);
+        // Aynı yarım küre: q ile -q aynı dönme, toplamda birbirini silmesin.
+        if let Some(f) = first {
+            if (0..4).map(|i| f[i] * qr[i]).sum::<f64>() < 0.0 {
+                qr = qr.map(|v| -v);
+            }
+        } else {
+            first = Some(qr);
+        }
+        let qd = qmul([0.0, t[0], t[1], t[2]], qr).map(|v| 0.5 * v);
+        for i in 0..4 {
+            br[i] += w * qr[i];
+            bd[i] += w * qd[i];
+        }
+    }
+    let n = br.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let (br, bd) = (br.map(|v| v / n), bd.map(|v| v / n));
+    let t = qmul(bd, qconj(br)).map(|v| 2.0 * v);
+    let r = qrotate(br, x);
+    [r[0] + t[1], r[1] + t[2], r[2] + t[3]]
 }
 
 /// VHF'de gerçeği olan (alt ekstremite ve kalça) ya da ayak/bacak kasları: erkekten alınmaz.
@@ -784,6 +866,27 @@ fn centroid(p: &[V3]) -> V3 {
 mod tests {
     use super::*;
 
+    /// Çift kuaterniyon: tek çapada (ya da aynı dönüşümlü iki çapada) sonuç dönüşümün kendisi; 180°'ye yakın
+    /// dönme farkında doğrusal harmanlama noktayı eksene çökertir, çift kuaterniyon yarıçapı korur.
+    #[test]
+    fn dual_quaternion_blend() {
+        let rz = |a: f64| [[a.cos(), -a.sin(), 0.0], [a.sin(), a.cos(), 0.0], [0.0, 0.0, 1.0]];
+        let t = Similarity { scale: 0.9, rot: rz(0.7), trans: [0.1, -0.2, 0.3] };
+        let p = [0.3, 0.5, -0.2];
+        let one = dq_blend(&[t], &[(0, 1.0)], p);
+        let two = dq_blend(&[t, t], &[(0, 0.3), (1, 0.7)], p);
+        for q in [one, two] {
+            assert!(icp::dist2(q, t.apply(p)).sqrt() < 1e-9, "{q:?}");
+        }
+        let a = Similarity { rot: rz(-1.4), ..Similarity::IDENTITY };
+        let b = Similarity { rot: rz(1.4), ..Similarity::IDENTITY };
+        let p = [0.1, 0.0, 0.0];
+        let q = dq_blend(&[a, b], &[(0, 1.0), (1, 1.0)], p);
+        let lin = [0, 1, 2].map(|i| (a.apply(p)[i] + b.apply(p)[i]) / 2.0);
+        let r = |v: V3| v[0].hypot(v[1]);
+        assert!((r(q) - 0.1).abs() < 1e-9 && r(lin) < 0.02, "{q:?} {lin:?}");
+    }
+
     /// İki çapa: x < 0 kendinde kalır, x > 0 90° döner. Sınırdaki ince şerit ham taşımada yırtılır; yumuşatılmış
     /// taşımada bozuk üçgen azalır.
     #[test]
@@ -806,6 +909,7 @@ mod tests {
             grid: Grid::new(pts, 0.01),
             labels,
             transforms: vec![Similarity::IDENTITY, rot90],
+            dual: false,
         };
         // Şerit: x -0,04..0,04 m, y 0..0,01, 2 mm ızgara.
         let (nx, ny) = (41usize, 6usize);
