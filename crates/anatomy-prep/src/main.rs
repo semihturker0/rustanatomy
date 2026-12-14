@@ -2329,6 +2329,84 @@ mod tests {
         println!("yazıldı: {}", out.display());
     }
 
+    /// Sağ dirsek yakından: sütunlar kadın (BoneHub kemikleri + görüş alanı dışı dolgular mavi), oturtulmuş erkek,
+    /// ikisi üst üste; satırlar iki yön (önden: radius sağda; yandan: 90° döndürülmüş). Kadın: humerus beyaz,
+    /// radius açık sarı, ulna açık yeşil. Erkek: humerus kırmızı, radius turuncu, ulna mor. Yukarı: kadının
+    /// humerus ekseni. `DUMP=<dosya> cargo test --release -p anatomy-prep -- --ignored elbow_view --nocapture`;
+    /// çıktı `muscle-split-work/dirsek.png`.
+    #[test]
+    #[ignore]
+    fn elbow_view() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dump = cache::read_parts(Path::new(&std::env::var("DUMP").expect("DUMP"))).unwrap();
+        let fem = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let get = |set: &'_ [cache::CachedPart], k: &str| -> usize {
+            set.iter().position(|p| p.key == k).unwrap_or_else(|| panic!("yok: {k}"))
+        };
+        let female = [
+            ("BH:HUMERUS_RIGHT", [235.0, 235.0, 225.0]),
+            ("BH:RADIUS_RIGHT", [240.0, 225.0, 150.0]),
+            ("BH:ULNA_RIGHT", [170.0, 230.0, 170.0]),
+            ("DONOR:humerus_outside_ct_RIGHT", [110.0, 170.0, 240.0]),
+            ("MALE:radius_outside_ct_RIGHT", [90.0, 140.0, 230.0]),
+            ("MALE:ulna_outside_ct_RIGHT", [60.0, 110.0, 220.0]),
+        ];
+        let male = [
+            ("FITBONE:right humerus", [225.0, 60.0, 50.0]),
+            ("FITBONE:right radius", [240.0, 150.0, 40.0]),
+            ("FITBONE:right ulna", [160.0, 70.0, 200.0]),
+        ];
+        let fp: Vec<(&cache::CachedPart, [f32; 3])> = female.iter().map(|(k, c)| (&fem[get(&fem, k)], *c)).collect();
+        let mp: Vec<(&cache::CachedPart, [f32; 3])> = male.iter().map(|(k, c)| (&dump[get(&dump, k)], *c)).collect();
+        let v3 = |p: &cache::CachedPart| -> Vec<icp::V3> { p.positions.iter().map(|q| q.map(f64::from)).collect() };
+        let trunk = icp::centroid(&v3(&dump[get(&dump, "FITBONE:gövde")]));
+        let mut hum = v3(fp[0].0);
+        hum.extend(v3(fp[3].0));
+        let (ch, ah) = arm::pca(&hum);
+        // Yukarı: humerus ekseni, ön koldan uzak uca (omuza) doğru.
+        let mut up = ah[0];
+        let cu0 = icp::centroid(&v3(fp[2].0));
+        if (0..3).map(|i| up[i] * (cu0[i] - ch[i])).sum::<f64>() > 0.0 {
+            up = up.map(|x| -x);
+        }
+        let _ = trunk;
+        let t: Vec<f64> = hum.iter().map(|p| (0..3).map(|i| (p[i] - ch[i]) * up[i]).sum()).collect();
+        let lo = t.iter().cloned().fold(f64::MAX, f64::min);
+        let center = [0, 1, 2].map(|i| (ch[i] + up[i] * (lo + 0.02)) as f32);
+        let (cr, cu) = (icp::centroid(&v3(fp[1].0)), icp::centroid(&v3(fp[2].0)));
+        let d = [0, 1, 2].map(|i| cr[i] - cu[i]);
+        let k = (0..3).map(|i| d[i] * up[i]).sum::<f64>();
+        let mut r = [0, 1, 2].map(|i| d[i] - k * up[i]);
+        let n = (0..3).map(|i| r[i] * r[i]).sum::<f64>().sqrt();
+        r = r.map(|x| x / n);
+        let e = [up[1] * r[2] - up[2] * r[1], up[2] * r[0] - up[0] * r[2], up[0] * r[1] - up[1] * r[0]];
+        let [r, up, e] = [r, up, e].map(|v| v.map(|x| x as f32));
+        let neg = |v: [f32; 3]| v.map(|x| -x);
+        let views = [[r, up, e], [e, up, neg(r)]];
+        let cell = 500usize;
+        let (w, h) = (cell * 3, cell * 2);
+        let mut px = vec![24u8; w * h * 3];
+        for (vi, basis) in views.into_iter().enumerate() {
+            for col in 0..3 {
+                let mut meshes: Vec<(&[[f32; 3]], &[u32], [f32; 3])> = Vec::new();
+                if col != 1 {
+                    for (p, c) in &fp {
+                        meshes.push((&p.positions, &p.indices, *c));
+                    }
+                }
+                if col != 0 {
+                    for (p, c) in &mp {
+                        meshes.push((&p.positions, &p.indices, *c));
+                    }
+                }
+                draw_panel(&mut px, w, col * cell, vi * cell, cell, &Panel { meshes, basis, center, span: 0.22 });
+            }
+        }
+        let out = root.join("data/raw/nlm-vhf/derived/muscle-split-work/dirsek.png");
+        write_rgb_png(&out, w, h, &px);
+        println!("yazıldı: {}", out.display());
+    }
+
     /// Kol kemiklerinin kendi ekseni etrafındaki dönmesi (iki kol, humerus/radius/ulna; döküm dosyasından):
     /// (a) oturtulmuş erkek kemiği kendi ekseninde -150..+180° döndürülünce iki yönlü uzaklık (kadın + görüş
     /// alanı dışı dolgu); (b) iki ucun en geniş yönünün (ekseni dik düzlemde; humerusun distal ucunda
