@@ -2057,6 +2057,58 @@ mod tests {
         println!("uydurulan: {}", got.len());
     }
 
+    /// Kemiklerin deri dışı oranı (14 Ara 2026): önbellekteki iskelet parçalarının köşelerinden kadın derisinin
+    /// (`HRA:VH_F_skin`) 2 mm'den fazla dışında kalan payı ve en derin taşma; kaynak öneki başına özet.
+    /// `cargo test --release -p anatomy-prep -- --ignored bone_skin_audit --nocapture`;
+    /// çıktı `data/raw/nlm-vhf/derived/muscle-split-work/kemik-deri.tsv`.
+    #[test]
+    #[ignore]
+    fn bone_skin_audit() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let parts = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let skin = parts.iter().find(|p| p.key == "HRA:VH_F_skin").expect("deri yok");
+        let field = arm::SkinField::new(&ObjPart {
+            positions: skin.positions.clone(),
+            indices: skin.indices.clone(),
+            ..Default::default()
+        });
+        let mut rows = Vec::new();
+        for p in parts.iter().filter(|p| p.system == "skeletal") {
+            let d: Vec<f64> = p.positions.iter().map(|q| field.depth(q.map(f64::from))).collect();
+            let out = d.iter().filter(|&&x| x < -0.002).count() as f64 / d.len().max(1) as f64;
+            let deepest = -d.iter().copied().fold(f64::INFINITY, f64::min);
+            rows.push((out, deepest.max(0.0), p.key.clone()));
+        }
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let prefix = |k: &str| k.split(':').next().unwrap_or("").to_owned();
+        let mut by: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+        for r in &rows {
+            by.entry(prefix(&r.2)).or_default().push(r.0);
+        }
+        for (src, mut v) in by {
+            v.sort_by(f64::total_cmp);
+            println!(
+                "{src}: {} kemik, ortanca {:.1}%, %10'u aşan {}, %1'i aşan {}",
+                v.len(),
+                v[v.len() / 2] * 100.0,
+                v.iter().filter(|&&x| x > 0.1).count(),
+                v.iter().filter(|&&x| x > 0.01).count()
+            );
+        }
+        for r in rows.iter().take(30) {
+            println!("{:5.1}%  en derin {:5.1} mm  {}", r.0 * 100.0, r.1 * 1000.0, r.2);
+        }
+        let tsv: String = rows
+            .iter()
+            .map(|r| format!("{}\t{:.4}\t{:.1}\n", r.2, r.0, r.1 * 1000.0))
+            .collect();
+        fs::write(
+            root.join("data/raw/nlm-vhf/derived/muscle-split-work/kemik-deri.tsv"),
+            format!("key\tdisari_oran\ten_derin_mm\n{tsv}"),
+        )
+        .unwrap();
+    }
+
     /// Binme ölçüsünün denetimi (13 Ara 2026): önbellekteki (`assets/debug`, NLM uydurmasından önceki) bütün kas
     /// ağları için kapalılık (dikişler kaynaklı: sınır ve çoklu kenar sayısı), ağ hacmi ile voksel hacminin oranı
     /// (ışın paritesi açık ağda boşluğu doldurursa oran şişer) ve her kasın öbürleriyle binmesi.
