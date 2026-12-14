@@ -2109,6 +2109,145 @@ mod tests {
         .unwrap();
     }
 
+    /// Omuz kuşağının deriden taşma yönü (15 Ara 2026). Eksenler: +x kişinin solu, +y yukarı, +z ön.
+    /// Kemik başına: dışarıdaki köşeleri deriye 2 mm içeri sokan düzeltmenin ortalaması (yana / yukarı / öne,
+    /// mm), taşan bölgenin kemik boyunca yeri (0 = iç uç, 1 = dış uç). Sonra taraf başına kuşak (clavicula +
+    /// scapula + humerus) için en iyi katı öteleme ve sternoklavikular eklem etrafında en iyi dönme.
+    /// `cargo test --release -p anatomy-prep -- --ignored shoulder_skin_dir --nocapture`.
+    #[test]
+    #[ignore]
+    fn shoulder_skin_dir() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let parts = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let skin = parts.iter().find(|p| p.key == "HRA:VH_F_skin").expect("deri yok");
+        let field = arm::SkinField::new(&ObjPart {
+            positions: skin.positions.clone(),
+            indices: skin.indices.clone(),
+            ..Default::default()
+        });
+        let pts_of = |k: &str| -> Vec<[f64; 3]> {
+            let p = parts.iter().find(|p| p.key == k).unwrap_or_else(|| panic!("yok: {k}"));
+            let step = (p.positions.len() / 4000).max(1);
+            p.positions.iter().step_by(step).map(|q| q.map(f64::from)).collect()
+        };
+        let outside = |pts: &[[f64; 3]]| {
+            pts.iter().filter(|q| field.depth(**q) < -0.002).count() as f64 / pts.len().max(1) as f64
+        };
+        for side in ["LEFT", "RIGHT"] {
+            let lat = if side == "LEFT" { 1.0 } else { -1.0 };
+            let fmt = |v: [f64; 3]| {
+                format!(
+                    "yana {:+.1}, yukarı {:+.1}, öne {:+.1} mm",
+                    v[0] * lat * 1000.0,
+                    v[1] * 1000.0,
+                    v[2] * 1000.0
+                )
+            };
+            let mut girdle = Vec::new();
+            let mut sc_joint = [0.0; 3];
+            for b in ["CLAVICLE", "SCAPULA", "HUMERUS"] {
+                let pts = pts_of(&format!("BH:{b}_{side}"));
+                let (c, ax) = arm::pca(&pts);
+                // Ana eksen içten dışa (orta hattan uzağa) baksın.
+                let mut a = ax[0];
+                if a[0] * lat < 0.0 {
+                    a = a.map(|x| -x);
+                }
+                let proj: Vec<f64> = pts
+                    .iter()
+                    .map(|q| (0..3).map(|i| (q[i] - c[i]) * a[i]).sum::<f64>())
+                    .collect();
+                let (lo, hi) = proj.iter().fold((f64::MAX, f64::MIN), |m, &x| (m.0.min(x), m.1.max(x)));
+                if b == "CLAVICLE" {
+                    // İç uç: projeksiyonu en küçük %5 köşenin ortası.
+                    let mut idx: Vec<usize> = (0..pts.len()).collect();
+                    idx.sort_by(|&i, &j| proj[i].total_cmp(&proj[j]));
+                    let k = (pts.len() / 20).max(1);
+                    for &i in &idx[..k] {
+                        for d in 0..3 {
+                            sc_joint[d] += pts[i][d] / k as f64;
+                        }
+                    }
+                }
+                let mut corr = [0.0; 3];
+                let mut pos = Vec::new();
+                for (q, t) in pts.iter().zip(&proj) {
+                    let (d, inward) = field.depth_inward(*q);
+                    if d < -0.002 {
+                        for i in 0..3 {
+                            corr[i] += inward[i] * (0.002 - d);
+                        }
+                        pos.push((t - lo) / (hi - lo));
+                    }
+                }
+                let n = pos.len().max(1) as f64;
+                pos.sort_by(f64::total_cmp);
+                println!(
+                    "{b}_{side}: dışarıda {:.1}%; ortalama düzeltme {}; taşan yer kemik boyunca {:.2}..{:.2} (ortanca {:.2})",
+                    outside(&pts) * 100.0,
+                    fmt(corr.map(|x| x / n)),
+                    pos.first().unwrap_or(&0.0),
+                    pos.last().unwrap_or(&0.0),
+                    pos.get(pos.len() / 2).unwrap_or(&0.0)
+                );
+                girdle.extend(pts);
+            }
+            // Katı öteleme: dışarıdakilerin düzeltmesinin ortalaması, 40 tur.
+            let mut t = [0.0; 3];
+            for _ in 0..40 {
+                let (mut s, mut n) = ([0.0; 3], 0.0);
+                for q in &girdle {
+                    let m = [q[0] + t[0], q[1] + t[1], q[2] + t[2]];
+                    let (d, inward) = field.depth_inward(m);
+                    if d < 0.002 {
+                        for i in 0..3 {
+                            s[i] += inward[i] * (0.002 - d);
+                        }
+                        n += 1.0;
+                    }
+                }
+                if n == 0.0 {
+                    break;
+                }
+                for i in 0..3 {
+                    t[i] += 0.5 * s[i] / n;
+                }
+            }
+            let moved: Vec<[f64; 3]> =
+                girdle.iter().map(|q| [q[0] + t[0], q[1] + t[1], q[2] + t[2]]).collect();
+            println!(
+                "kuşak {side}: önce {:.1}% dışarıda; katı öteleme {} -> {:.1}%",
+                outside(&girdle) * 100.0,
+                fmt(t),
+                outside(&moved) * 100.0
+            );
+            // Sternoklavikular eklem etrafında: x (öne-arkaya eğilme), y (protraksiyon/retraksiyon), z (yükselme).
+            let axes = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]];
+            let (r, c0, c1, ang) = arm::optimize_rotation(&field, &girdle, sc_joint, &axes, 30.0, 0.004);
+            let rot: Vec<[f64; 3]> = girdle
+                .iter()
+                .map(|q| {
+                    let v = [q[0] - sc_joint[0], q[1] - sc_joint[1], q[2] - sc_joint[2]];
+                    let w: Vec<f64> = (0..3).map(|i| (0..3).map(|j| r[i][j] * v[j]).sum::<f64>()).collect();
+                    [w[0] + sc_joint[0], w[1] + sc_joint[1], w[2] + sc_joint[2]]
+                })
+                .collect();
+            // Açıların anatomik anlamı: y ekseni = dikey; z = ön-arka. İşaret taraf için düzeltilir.
+            println!(
+                "kuşak {side}: SK eklemi etrafında dikey eksen {:+.1}° (+ = {}), ön-arka eksen {:+.1}° (+ = {}), \
+                 yan eksen {:+.1}°; ceza {:.2e} -> {:.2e}; dışarıda {:.1}%",
+                ang[0],
+                if side == "LEFT" { "dış uç arkaya" } else { "dış uç öne" },
+                ang[1],
+                if side == "LEFT" { "dış uç yukarı" } else { "dış uç aşağı" },
+                ang[2],
+                c0,
+                c1,
+                outside(&rot) * 100.0
+            );
+        }
+    }
+
     /// Binme ölçüsünün denetimi (13 Ara 2026): önbellekteki (`assets/debug`, NLM uydurmasından önceki) bütün kas
     /// ağları için kapalılık (dikişler kaynaklı: sınır ve çoklu kenar sayısı), ağ hacmi ile voksel hacminin oranı
     /// (ışın paritesi açık ağda boşluğu doldurursa oran şişer) ve her kasın öbürleriyle binmesi.
