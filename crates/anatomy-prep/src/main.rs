@@ -2441,6 +2441,45 @@ mod tests {
                     line(&format!("ölçek x{:.2}, {tag}", 0.85 + 0.05 * k as f64), &r.transform);
                 }
             }
+            // Uç hizalaması: erkeğin proksimal ucunu (humerusa yakın uç) kadının (+dolgu) proksimal ucuna, ekseni
+            // kadının eksenine çakıştır; sonra sabit ölçekle oturt.
+            {
+                let hum_male = icp::centroid(&pts(&dump, &format!("ORIGBONE:{hum_fma}")));
+                let (cmo, amo) = arm::pca(&male);
+                let mut a = amo[0];
+                if (0..3).map(|i| a[i] * (hum_male[i] - cmo[i])).sum::<f64>() < 0.0 {
+                    a = a.map(|x| -x);
+                }
+                let pm: Vec<f64> = male.iter().map(|p| (0..3).map(|i| (p[i] - cmo[i]) * a[i]).sum()).collect();
+                let top = pm.iter().cloned().fold(f64::MIN, f64::max);
+                let tip_m = icp::centroid(&male.iter().zip(&pm).filter(|(_, t)| **t > top - 0.015).map(|(p, _)| *p).collect::<Vec<_>>());
+                let tip_f = icp::centroid(
+                    &dst.iter()
+                        .filter(|p| (0..3).map(|i| (p[i] - cf[i]) * ax[i]).sum::<f64>() < f0 + 0.015)
+                        .copied()
+                        .collect::<Vec<_>>(),
+                );
+                // Erkeğin distal yönü (−a), şu anki dönmeyle taşınıp kadının distal eksenine (ax) çevrilir.
+                let moved = rot_of(t.rot, a.map(|x| -x));
+                let fix = arm::rot_between(moved, ax);
+                let mut rot = [[0.0; 3]; 3];
+                for i in 0..3 {
+                    for j in 0..3 {
+                        rot[i][j] = (0..3).map(|k| fix[i][k] * t.rot[k][j]).sum();
+                    }
+                }
+                let mut rows = Vec::new();
+                for k in 0..9 {
+                    let sc = t.scale * (0.85 + 0.05 * k as f64);
+                    let mut init = Similarity { scale: sc, rot, trans: [0.0; 3] };
+                    let q = init.apply(tip_m);
+                    init.trans = [0, 1, 2].map(|i| tip_f[i] - q[i]);
+                    let r = adapt::icp_fixed_scale(&src, dst.clone(), opts, init);
+                    line(&format!("uç hizalı, ölçek x{:.2}", 0.85 + 0.05 * k as f64), &r.transform);
+                    rows.push(r);
+                }
+                let _ = rows;
+            }
             // Burulma: humerusa göre göreli dönmenin erkek kemik ekseni etrafındaki bileşeni.
             let (_, am) = arm::pca(&male);
             let a = am[0];

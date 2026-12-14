@@ -367,15 +367,32 @@ pub fn fit_anchors<'a>(
             if !(lo..=hi).contains(&s) {
                 let free_c = centroid(&src.iter().map(|q| r.transform.apply(*q)).collect::<Vec<_>>());
                 let cf = centroid(&dst);
+                // Uzun kemikte üçüncü başlangıç: proksimal uçlar (ebeveyne yakın uç) çakışık.
+                let parent_tip = if a.long {
+                    let p = a.parent.expect("ebeveyn");
+                    let pm: Vec<&ObjPart> = anchors[p].male.iter().flat_map(|f| male(f)).collect();
+                    let cm = centroid(&sample(&pm, 2_000));
+                    Some((cm, out[p].0.apply(cm)))
+                } else {
+                    None
+                };
                 let mut best: Option<(f64, IcpResult)> = None;
-                for (k, target) in (0..SCALE_STEPS).flat_map(|k| [(k, cf), (k, free_c)]) {
+                for (k, start) in (0..SCALE_STEPS).flat_map(|k| (0..3).map(move |st| (k, st))) {
                     let c = lo + (hi - lo) * k as f64 / (SCALE_STEPS - 1) as f64;
-                    let mut init = Similarity {
-                        scale: c,
-                        ..r.transform
+                    let init = match (start, parent_tip) {
+                        (2, Some((pm, pf))) => tip_aligned(&src, &dst, &r.transform, pm, pf, c),
+                        (2, None) => continue,
+                        _ => {
+                            let target = if start == 0 { cf } else { free_c };
+                            let mut init = Similarity {
+                                scale: c,
+                                ..r.transform
+                            };
+                            let cm = centroid(&src.iter().map(|q| init.apply(*q)).collect::<Vec<_>>());
+                            init.trans = [0, 1, 2].map(|i| init.trans[i] + target[i] - cm[i]);
+                            init
+                        }
                     };
-                    let cm = centroid(&src.iter().map(|q| init.apply(*q)).collect::<Vec<_>>());
-                    init.trans = [0, 1, 2].map(|i| init.trans[i] + target[i] - cm[i]);
                     let fixed = icp_fixed_scale(&src, dst.clone(), opts(0.2, 0.08), init);
                     let (m2f, f2m) = two_way(&src, &dst, &fixed.transform);
                     if best.as_ref().is_none_or(|b| m2f + f2m < b.0) {
@@ -456,6 +473,38 @@ pub(crate) fn icp_fixed_scale(src: &[V3], dst: Vec<V3>, o: IcpOptions, init: Sim
     );
     r.transform = r.transform.compose(&pre);
     r
+}
+
+/// Uzun kemik için başlangıç: erkeğin proksimal ucu (erkek ebeveyn merkezi `parent_m`'ye yakın uç, son 15 mm)
+/// kadının proksimal ucuna (taşınmış ebeveyn merkezi `parent_f`'ye yakın uç), erkeğin ekseni (şu anki
+/// dönmeyle) kadının eksenine çakıştırılır; ölçek `scale`. Kesik kemikte merkez ya da serbest başlangıç erkek
+/// kemiği kesik parçaya sokup dolguyu dışarıda bırakıyordu (sağ ulna, 14 Ara 2026).
+fn tip_aligned(src: &[V3], dst: &[V3], cur: &Similarity, parent_m: V3, parent_f: V3, scale: f64) -> Similarity {
+    let dotv = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+    let toward = |pts: &[V3], target: V3| {
+        let (c, ax) = pca(pts);
+        let a = ax[0];
+        let a = if dotv(a, [0, 1, 2].map(|i| target[i] - c[i])) < 0.0 { a.map(|x| -x) } else { a };
+        let t: Vec<f64> = pts.iter().map(|p| dotv([0, 1, 2].map(|i| p[i] - c[i]), a)).collect();
+        let top = t.iter().cloned().fold(f64::MIN, f64::max);
+        let tip: Vec<V3> = pts.iter().zip(&t).filter(|(_, x)| **x > top - 0.015).map(|(p, _)| *p).collect();
+        (a, centroid(&tip))
+    };
+    let (am, tip_m) = toward(src, parent_m);
+    let (af, tip_f) = toward(dst, parent_f);
+    let r = cur.rot;
+    let moved = [0, 1, 2].map(|i| dotv(r[i], am));
+    let fix = rot_between(moved, af);
+    let mut rot = [[0.0; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            rot[i][j] = (0..3).map(|k| fix[i][k] * r[k][j]).sum();
+        }
+    }
+    let mut t = Similarity { scale, rot, trans: [0.0; 3] };
+    let q = t.apply(tip_m);
+    t.trans = [0, 1, 2].map(|i| tip_f[i] - q[i]);
+    t
 }
 
 /// İki yönlü ortalama uzaklık (metre): (taşınmış erkek -> kadın, kadın -> taşınmış erkek). 5 cm'de kırpılır.
