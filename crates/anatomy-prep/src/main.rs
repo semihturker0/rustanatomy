@@ -913,14 +913,28 @@ fn add_male_adapted(
             .collect()
     };
     let anchors = adapt::anchors(&male_fma)?;
-    let skin = {
+    let fitted: Vec<Similarity> = {
         let female: BTreeMap<&str, &ObjPart> = nodes
             .iter()
             .filter_map(|n| n.part.as_ref().map(|p| (n.key.as_str(), p)))
             .collect();
-        let fitted = adapt::fit_anchors(&anchors, &male, &|k| female.get(k).copied())?;
-        adapt::Skin::new(&anchors, &male, fitted.iter().map(|x| x.0).collect())
+        adapt::fit_anchors(&anchors, &male, &|k| female.get(k).copied())?
+            .iter()
+            .map(|x| x.0)
+            .collect()
     };
+    let skin = adapt::Skin::new(&anchors, &male, fitted.clone());
+    // Komşu kemiklerin dönme farkı (büyükse doğrusal harmanlama orada kası çökertir).
+    let idx = |n: &str| anchors.iter().position(|a| a.name == n);
+    let pairs: Vec<String> = ["right", "left"]
+        .iter()
+        .flat_map(|s| {
+            [("radius", "ulna"), ("humerus", "radius"), ("humerus", "ulna"), ("scapula", "humerus")]
+                .map(|(a, b)| (format!("{s} {a}"), format!("{s} {b}")))
+        })
+        .filter_map(|(a, b)| Some(format!("{a}/{b} {:.0}°", skin.relative_angle(idx(&a)?, idx(&b)?))))
+        .collect();
+    println!("uyarlama: komşu kemik dönme farkları: {}", pairs.join(", "));
 
     // Taşınacaklar: üst gövde kasları (bacak/kalça VHF'de gerçek) + kostal kıkırdak + hyoid.
     let mut items: Vec<(String, String, System)> = Vec::new();
@@ -960,6 +974,8 @@ fn add_male_adapted(
     let iters = adapt::smooth_iters();
     let mut reps: Vec<(String, adapt::TransferReport)> = Vec::new();
     let mut raw_kept = 0;
+    // Binme karşılaştırması için özgün erkek kasları (yalnız kas).
+    let mut originals: Vec<(String, ObjPart)> = Vec::new();
     for (fma, name, sys) in items {
         let ps = male(&fma);
         let mut merged = ObjPart::default();
@@ -982,6 +998,7 @@ fn add_male_adapted(
         };
         if sys == System::Muscular {
             reps.push((fma.clone(), rep));
+            originals.push((fma.clone(), merged.clone()));
         }
         let key = format!("MALE:{fma}");
         part.file_id = key.trim_start_matches("MALE:").to_owned();
@@ -999,6 +1016,45 @@ fn add_male_adapted(
             parent: Some(group.clone()),
             part: Some(part),
         });
+    }
+    male_overlap_report(&originals, &new_nodes);
+    // Teşhis dökümü (`ADAPT_DUMP=<dosya>`): özgün erkek kasları (`ORIG:<FMA>`) ve kemikleri (`ORIGBONE:<FMA>`),
+    // önbellek biçiminde (`cache.rs`); `forearm_view` testi okur.
+    if let Some(path) = std::env::var_os("ADAPT_DUMP") {
+        let mut entries: Vec<(String, String, ObjPart)> = originals
+            .iter()
+            .map(|(f, p)| (format!("ORIG:{f}"), "muscular".to_owned(), p.clone()))
+            .collect();
+        // Oturtulmuş erkek kemikleri (`FITBONE:<çapa adı>`): çapanın erkek kemikleri kendi dönüşümüyle taşınmış.
+        for (a, t) in anchors.iter().zip(&fitted) {
+            let mut merged = ObjPart::default();
+            for p in a.male.iter().flat_map(|f| male(f)) {
+                let base = merged.positions.len() as u32;
+                merged
+                    .positions
+                    .extend(p.positions.iter().map(|q| t.apply(q.map(f64::from)).map(|v| v as f32)));
+                merged.indices.extend(p.indices.iter().map(|i| i + base));
+            }
+            entries.push((format!("FITBONE:{}", a.name), "skeletal".to_owned(), merged));
+        }
+        if let Some(g) = groups.get(&System::Skeletal) {
+            for (fma, ps) in g {
+                let mut merged = ObjPart::default();
+                for p in ps {
+                    let base = merged.positions.len() as u32;
+                    merged.positions.extend(&p.positions);
+                    merged.indices.extend(p.indices.iter().map(|i| i + base));
+                }
+                entries.push((format!("ORIGBONE:{fma}"), "skeletal".to_owned(), merged));
+            }
+        }
+        let n = cache::write_parts(
+            Path::new(&path),
+            entries
+                .iter()
+                .map(|(k, s, p)| (k.as_str(), s.as_str(), p.positions.as_slice(), p.indices.as_slice())),
+        )?;
+        println!("uyarlama dökümü: {n} parça -> {}", Path::new(&path).display());
     }
     nodes.extend(new_nodes);
     // Taşımanın bozduğu üçgenler (özgün erkek ağına göre): ortanca, %90'lık, en kötü 5.
@@ -1168,6 +1224,71 @@ fn add_nlm_muscles(
         );
     }
     Ok(fmas)
+}
+
+/// Erkek kaslarının birbirine binmesi: özgün (BodyParts3D, erkek çerçevesi) ve kadına uyarlanmış hâl (13 Ara 2026).
+/// Uyarlanmışta binme özgündekinden çok fazlaysa binmeyi uyarlama yaratıyor demektir.
+fn male_overlap_report(originals: &[(String, ObjPart)], adapted: &[hra::HraNode]) {
+    let t0 = std::time::Instant::now();
+    let orig: Vec<overlap::Mesh> = originals
+        .iter()
+        .map(|(f, p)| (f.clone(), p.positions.as_slice(), p.indices.as_slice()))
+        .collect();
+    let by_fma: BTreeMap<&str, &ObjPart> = adapted
+        .iter()
+        .filter_map(|n| Some((n.ontology.as_deref()?, n.part.as_ref()?)))
+        .collect();
+    let adap: Vec<overlap::Mesh> = originals
+        .iter()
+        .filter_map(|(f, _)| {
+            let p = by_fma.get(f.as_str())?;
+            Some((f.clone(), p.positions.as_slice(), p.indices.as_slice()))
+        })
+        .collect();
+    let (vo, va) = (overlap::voxels_all(&orig, 8), overlap::voxels_all(&adap, 8));
+    let (ao, aa): (Vec<&muscle_split::AtlasPart>, Vec<&muscle_split::AtlasPart>) =
+        (vo.iter().flatten().collect(), va.iter().flatten().collect());
+    let mut rows = Vec::new();
+    for a in &aa {
+        let Some(o) = ao.iter().find(|o| o.key == a.key) else {
+            continue;
+        };
+        let (po, pa) = (overlap::overlap(o, &ao), overlap::overlap(a, &aa));
+        rows.push((a.key.clone(), po.pct(), pa.pct(), pa.top.map(|t| t.0).unwrap_or_default()));
+    }
+    let stat = |v: Vec<f64>| {
+        let mut v = v;
+        v.sort_by(f64::total_cmp);
+        let n = v.len();
+        (
+            v.get(n / 2).copied().unwrap_or(0.0),
+            v.iter().filter(|x| **x > 20.0).count(),
+        )
+    };
+    let (mo, no) = stat(rows.iter().map(|r| r.1).collect());
+    let (ma, na) = stat(rows.iter().map(|r| r.2).collect());
+    rows.sort_by(|a, b| (b.2 - b.1).total_cmp(&(a.2 - a.1)));
+    println!(
+        "erkek kas binmesi ({} kas, özgün {} / uyarlanmış {} vokselli, {:.1} sn): özgün ortanca {mo:.1}% (>20%: {no}), uyarlanmış ortanca {ma:.1}% (>20%: {na}); en çok artan: {}",
+        rows.len(),
+        ao.len(),
+        aa.len(),
+        t0.elapsed().as_secs_f32(),
+        rows.iter()
+            .take(15)
+            .map(|r| format!("{} {:.1}->{:.1}% ({})", r.0, r.1, r.2, r.3))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+    println!(
+        "erkek kas binmesi, özgünde en çok binenler: {}",
+        rows.iter()
+            .take(10)
+            .map(|r| format!("{} {:.1}->{:.1}%", r.0, r.1, r.2))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 }
 
 /// Binme ölçüsü (adım 3c): her `NLM:` kasın öbür kaslarla çakışan hacim oranı, uydurmadan önce (şablon, komşu NLM
@@ -1853,6 +1974,472 @@ mod tests {
         )
         .unwrap();
         println!("uydurulan: {}", got.len());
+    }
+
+    /// Binme ölçüsünün denetimi (13 Ara 2026): önbellekteki (`assets/debug`, NLM uydurmasından önceki) bütün kas
+    /// ağları için kapalılık (dikişler kaynaklı: sınır ve çoklu kenar sayısı), ağ hacmi ile voksel hacminin oranı
+    /// (ışın paritesi açık ağda boşluğu doldurursa oran şişer) ve her kasın öbürleriyle binmesi.
+    /// `cargo test --release -p anatomy-prep -- --ignored overlap_audit --nocapture`;
+    /// çıktı `data/raw/nlm-vhf/derived/muscle-split-work/binme-denetim.tsv`.
+    #[test]
+    #[ignore]
+    fn overlap_audit() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let parts = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let names: BTreeMap<String, String> = {
+            let j: serde_json::Value =
+                serde_json::from_slice(&fs::read(root.join("assets/parts.json")).unwrap()).unwrap();
+            j.as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    (
+                        p["fma"].as_str().unwrap_or("").to_owned(),
+                        p["name"].as_str().unwrap_or("").to_owned(),
+                    )
+                })
+                .collect()
+        };
+        let name = |k: &str| {
+            names
+                .get(nlm_muscles::fma_of(k))
+                .cloned()
+                .unwrap_or_else(|| k.to_owned())
+        };
+        let muscles: Vec<&cache::CachedPart> =
+            parts.iter().filter(|p| p.system == "muscular").collect();
+        // Kapalılık: aynı konumdaki köşeler tek köşe.
+        let topo = |p: &cache::CachedPart| {
+            let mut ids: std::collections::HashMap<[u32; 3], u32> = Default::default();
+            let canon: Vec<u32> = p
+                .positions
+                .iter()
+                .map(|q| {
+                    let n = ids.len() as u32;
+                    *ids.entry(q.map(f32::to_bits)).or_insert(n)
+                })
+                .collect();
+            let mut edges: std::collections::HashMap<(u32, u32), u32> = Default::default();
+            for t in p.indices.as_chunks::<3>().0 {
+                let c = t.map(|i| canon[i as usize]);
+                for (a, b) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
+                    if a != b {
+                        *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+                    }
+                }
+            }
+            let boundary = edges.values().filter(|n| **n == 1).count();
+            let nonmanifold = edges.values().filter(|n| **n > 2).count();
+            (boundary, nonmanifold, edges.len())
+        };
+        let meshes: Vec<overlap::Mesh> = muscles
+            .iter()
+            .map(|p| (p.key.clone(), p.positions.as_slice(), p.indices.as_slice()))
+            .collect();
+        let vox = overlap::voxels_all(&meshes, 8);
+        let all: Vec<&muscle_split::AtlasPart> = vox.iter().flatten().collect();
+        let mut tsv = String::from(
+            "anahtar\tad\tsinir_kenar\tcoklu_kenar\tkenar\tkapali\tag_hacim_mm3\tvoksel_mm3\toran\tbinme_yuzde\tkomsu\tkomsu_ad\tkomsu_yuzde\n",
+        );
+        let (mut open, mut closed) = (Vec::new(), Vec::new());
+        for (p, v) in muscles.iter().zip(&vox) {
+            let (b, nm, e) = topo(p);
+            let is_closed = b == 0 && nm == 0;
+            let mv = simplify::volume(&p.positions, &p.indices).abs() * 1e9;
+            let (vc, o) = match v {
+                Some(v) => (v.count(), Some(overlap::overlap(v, &all))),
+                None => (0, None),
+            };
+            let ratio = vc as f64 / mv.max(1e-9);
+            if is_closed { &mut closed } else { &mut open }.push(ratio);
+            let (pct, top, top_pct) = match &o {
+                Some(o) => {
+                    let (k, c) = o.top.clone().unwrap_or_default();
+                    (o.pct(), k, 100.0 * c as f64 / o.voxels.max(1) as f64)
+                }
+                None => (0.0, String::new(), 0.0),
+            };
+            tsv += &format!(
+                "{}\t{}\t{b}\t{nm}\t{e}\t{is_closed}\t{mv:.0}\t{vc}\t{ratio:.2}\t{pct:.1}\t{top}\t{}\t{top_pct:.1}\n",
+                p.key,
+                name(&p.key),
+                if top.is_empty() { String::new() } else { name(&top) }
+            );
+        }
+        let med = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        println!(
+            "kas ağı {}: kapalı {} (voksel/ağ hacim ortanca {:.2}), açık {} (ortanca {:.2})",
+            muscles.len(),
+            closed.len(),
+            med(&mut closed),
+            open.len(),
+            med(&mut open)
+        );
+        let out = root.join("data/raw/nlm-vhf/derived/muscle-split-work/binme-denetim.tsv");
+        fs::write(&out, tsv).unwrap();
+        println!("yazıldı: {}", out.display());
+    }
+
+    /// Yazılımsal çizim paneli: ağlar (köşeler metre, üçgenler, renk), görüş tabanı (sağ, yukarı, göze doğru; birim),
+    /// merkez ve genişlik (metre). Arka yüzü görünen üçgen renginin mavi tonuyla çizilir (katlanma izi).
+    struct Panel<'a> {
+        meshes: Vec<(&'a [[f32; 3]], &'a [u32], [f32; 3])>,
+        basis: [[f32; 3]; 3],
+        center: [f32; 3],
+        span: f32,
+    }
+
+    fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    fn draw_panel(px: &mut [u8], w: usize, ox: usize, oy: usize, cell: usize, p: &Panel) {
+        let mut zb = vec![f32::NEG_INFINITY; cell * cell];
+        let [r, u, e] = p.basis;
+        let to2 = |q: [f32; 3]| {
+            let d = [0, 1, 2].map(|i| q[i] - p.center[i]);
+            [
+                (dot3(d, r) / p.span + 0.5) * cell as f32,
+                (0.5 - dot3(d, u) / p.span) * cell as f32,
+                dot3(d, e),
+            ]
+        };
+        for (pos, idx, col) in &p.meshes {
+            for t in idx.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| pos[i as usize]);
+                let uu = [0, 1, 2].map(|i| b[i] - a[i]);
+                let vv = [0, 1, 2].map(|i| c[i] - a[i]);
+                let n = [
+                    uu[1] * vv[2] - uu[2] * vv[1],
+                    uu[2] * vv[0] - uu[0] * vv[2],
+                    uu[0] * vv[1] - uu[1] * vv[0],
+                ];
+                let l = dot3(n, n).sqrt();
+                if l < 1e-20 {
+                    continue;
+                }
+                let facing = dot3(n, e) / l;
+                let shade = 0.25 + 0.75 * facing.abs();
+                let col = if facing >= 0.0 { *col } else { [90.0, 140.0, 235.0] };
+                let [p0, p1, p2] = [a, b, c].map(to2);
+                let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+                if area.abs() < 1e-9 {
+                    continue;
+                }
+                let lo = |k: usize| p0[k].min(p1[k]).min(p2[k]).floor().max(0.0) as usize;
+                let hi = |k: usize| (p0[k].max(p1[k]).max(p2[k]).ceil().max(0.0) as usize).min(cell - 1);
+                for y in lo(1)..=hi(1) {
+                    for x in lo(0)..=hi(0) {
+                        let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                        let w0 = ((p1[0] - fx) * (p2[1] - fy) - (p2[0] - fx) * (p1[1] - fy)) / area;
+                        let w1 = ((p2[0] - fx) * (p0[1] - fy) - (p0[0] - fx) * (p2[1] - fy)) / area;
+                        let w2 = 1.0 - w0 - w1;
+                        if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                            continue;
+                        }
+                        let z = w0 * p0[2] + w1 * p1[2] + w2 * p2[2];
+                        let k = y * cell + x;
+                        if z > zb[k] {
+                            zb[k] = z;
+                            let o = ((oy + y) * w + ox + x) * 3;
+                            for i in 0..3 {
+                                px[o + i] = (col[i] * shade) as u8;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn write_rgb_png(out: &Path, w: usize, h: usize, px: &[u8]) {
+        let f = fs::File::create(out).unwrap();
+        let mut e = png::Encoder::new(std::io::BufWriter::new(f), w as u32, h as u32);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(px).unwrap();
+    }
+
+    /// Ön kol teşhisi (13 Ara 2026): sağ ön kol kasları, erkeğin özgün hâli (sol sütun) ve kadına uyarlanmış hâli (sağ
+    /// sütun), radius / ulna / humerus ile. Görüş ön kolun kendi tabanında: yukarı = ulna ekseni (dirseğe doğru), sağ =
+    /// ulnadan radiusa. Satırlar: önden, arkadan, el ucundan, ön kol ortasından kesit (iki kas üst üste: pembe).
+    /// Önce `ADAPT_DUMP=<dosya>` ile hat çalışmış olmalı; `DUMP=<dosya> cargo test --release -p anatomy-prep --
+    /// --ignored forearm_view --nocapture`; çıktı `data/raw/nlm-vhf/derived/muscle-split-work/onkol.png`.
+    #[test]
+    #[ignore]
+    fn forearm_view() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dump = cache::read_parts(Path::new(&std::env::var("DUMP").expect("DUMP"))).unwrap();
+        let fem = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let names: BTreeMap<String, String> = {
+            let j: serde_json::Value =
+                serde_json::from_slice(&fs::read(root.join("assets/parts.json")).unwrap()).unwrap();
+            j.as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p["fma"].as_str().unwrap_or("").to_owned(), p["name"].as_str().unwrap_or("").to_owned()))
+                .collect()
+        };
+        const FOREARM: [&str; 12] = [
+            "carpi", "digitorum", "pollicis longus", "pollicis brevis", "palmaris longus", "pronator",
+            "supinator", "brachioradialis", "anconeus", "indicis", "abductor pollicis longus", "extensor pollicis",
+        ];
+        let is_forearm = |fma: &str| {
+            let n = names.get(fma).map(String::as_str).unwrap_or("");
+            n.contains("right") && !n.contains("hand") && FOREARM.iter().any(|w| n.contains(w))
+        };
+        let fmas: Vec<String> = dump
+            .iter()
+            .filter_map(|p| p.key.strip_prefix("ORIG:"))
+            .filter(|f| is_forearm(f))
+            .map(str::to_owned)
+            .collect();
+        println!("ön kol kasları {}: {:?}", fmas.len(), fmas.iter().map(|f| &names[f]).collect::<Vec<_>>());
+        let find = |set: &'_ [cache::CachedPart], key: &str| set.iter().position(|p| p.key == key);
+        let male_m: Vec<&cache::CachedPart> = fmas
+            .iter()
+            .filter_map(|f| find(&dump, &format!("ORIG:{f}")).map(|i| &dump[i]))
+            .collect();
+        let fem_m: Vec<&cache::CachedPart> = fmas
+            .iter()
+            .filter_map(|f| find(&fem, &format!("MALE:{f}")).map(|i| &fem[i]))
+            .collect();
+        let male_b: Vec<&cache::CachedPart> = ["FMA23464", "FMA23467", "FMA23130"]
+            .iter()
+            .filter_map(|f| find(&dump, &format!("ORIGBONE:{f}")).map(|i| &dump[i]))
+            .collect();
+        let fem_b: Vec<&cache::CachedPart> = ["BH:RADIUS_RIGHT", "BH:ULNA_RIGHT", "BH:HUMERUS_RIGHT"]
+            .iter()
+            .filter_map(|k| find(&fem, k).map(|i| &fem[i]))
+            .collect();
+        assert!(male_b.len() == 3 && fem_b.len() == 3, "kemik eksik");
+        // Ön kol tabanı: ulna PCA ekseni (humerusa doğru), radius-ulna yönü, ikisine dik.
+        let frame = |b: &[&cache::CachedPart]| {
+            let pts = |p: &cache::CachedPart| -> Vec<icp::V3> {
+                p.positions.iter().map(|q| q.map(f64::from)).collect()
+            };
+            let (cu, ax) = arm::pca(&pts(b[1]));
+            let (cr, _) = arm::pca(&pts(b[0]));
+            let (ch, _) = arm::pca(&pts(b[2]));
+            let mut up = ax[0];
+            if (0..3).map(|i| up[i] * (ch[i] - cu[i])).sum::<f64>() < 0.0 {
+                up = up.map(|x| -x);
+            }
+            let d = [0, 1, 2].map(|i| cr[i] - cu[i]);
+            let k = (0..3).map(|i| d[i] * up[i]).sum::<f64>();
+            let mut r = [0, 1, 2].map(|i| d[i] - k * up[i]);
+            let l = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt();
+            r = r.map(|x| x / l);
+            let e = [
+                r[1] * up[2] - r[2] * up[1],
+                r[2] * up[0] - r[0] * up[2],
+                r[0] * up[1] - r[1] * up[0],
+            ];
+            // Merkez: ulna merkezi; uzunluk: ulna boyu.
+            let len = b[1]
+                .positions
+                .iter()
+                .map(|q| (0..3).map(|i| (q[i] as f64 - cu[i]) * up[i]).sum::<f64>())
+                .fold((f64::MAX, f64::MIN), |(a, z), v| (a.min(v), z.max(v)));
+            (
+                [r, up, e].map(|v| v.map(|x| x as f32)),
+                cu.map(|x| x as f32),
+                (len.1 - len.0) as f32,
+            )
+        };
+        let palette = |i: usize| -> [f32; 3] {
+            let h = (i as f32 * 0.618_034).fract() * 6.0;
+            let x = 1.0 - (h % 2.0 - 1.0).abs();
+            let (r, g, b) = match h as usize {
+                0 => (1.0, x, 0.0),
+                1 => (x, 1.0, 0.0),
+                2 => (0.0, 1.0, x),
+                3 => (0.0, x, 1.0),
+                4 => (x, 0.0, 1.0),
+                _ => (1.0, 0.0, x),
+            };
+            [r, g, b].map(|c| 70.0 + 160.0 * c)
+        };
+        let cell = 420usize;
+        let (w, h) = (cell * 2, cell * 4);
+        let mut px = vec![24u8; w * h * 3];
+        for (col, (muscles, bones)) in [(&male_m, &male_b), (&fem_m, &fem_b)].into_iter().enumerate() {
+            let ([r, u, e], c, len) = frame(bones);
+            let span = len * 1.25;
+            let neg = |v: [f32; 3]| v.map(|x| -x);
+            let mut meshes: Vec<(&[[f32; 3]], &[u32], [f32; 3])> = bones
+                .iter()
+                .map(|b| (b.positions.as_slice(), b.indices.as_slice(), [235.0, 235.0, 225.0]))
+                .collect();
+            for (i, m) in muscles.iter().enumerate() {
+                meshes.push((m.positions.as_slice(), m.indices.as_slice(), palette(i)));
+            }
+            let views = [[r, u, e], [neg(r), u, neg(e)], [r, neg(e), neg(u)]];
+            for (row, basis) in views.into_iter().enumerate() {
+                let p = Panel {
+                    meshes: meshes.clone(),
+                    basis,
+                    center: c,
+                    span,
+                };
+                draw_panel(&mut px, w, col * cell, row * cell, cell, &p);
+            }
+            // Kesit: ön kol ortası (ulna merkezinden 3 cm el yönüne), düzlem r-e; vokselle içerik testi.
+            let vox: Vec<Option<muscle_split::AtlasPart>> = muscles
+                .iter()
+                .chain(bones.iter())
+                .map(|m| overlap::voxels(&m.key, &m.positions, &m.indices))
+                .collect();
+            let s_span = span * 0.35;
+            let mid = [0, 1, 2].map(|i| c[i] - 0.03 * u[i]);
+            for y in 0..cell {
+                for x in 0..cell {
+                    let a = (x as f32 / cell as f32 - 0.5) * s_span;
+                    let b = (0.5 - y as f32 / cell as f32) * s_span;
+                    let q = [0, 1, 2].map(|i| mid[i] + a * r[i] + b * e[i]);
+                    let g = q.map(|v| (v as f64 * 1000.0 + 1000.0).round() as usize);
+                    let mut hits = Vec::new();
+                    for (k, v) in vox.iter().enumerate() {
+                        if v.as_ref().is_some_and(|v| v.contains(g)) {
+                            hits.push(k);
+                        }
+                    }
+                    let nm = muscles.len();
+                    let colr: [f32; 3] = if hits.iter().any(|k| *k >= nm) {
+                        [235.0, 235.0, 225.0]
+                    } else if hits.len() > 1 {
+                        [255.0, 0.0, 255.0]
+                    } else if let Some(k) = hits.first() {
+                        palette(*k)
+                    } else {
+                        continue;
+                    };
+                    let o = ((3 * cell + y) * w + col * cell + x) * 3;
+                    for i in 0..3 {
+                        px[o + i] = colr[i] as u8;
+                    }
+                }
+            }
+        }
+        let out = root.join("data/raw/nlm-vhf/derived/muscle-split-work/onkol.png");
+        write_rgb_png(&out, w, h, &px);
+        println!("yazıldı: {}", out.display());
+    }
+
+    /// Kemik oturtma teşhisi (13 Ara 2026): sağ kolda kadının kemikleri (BoneHub, beyaz) ile erkeğin oturtulmuş
+    /// kemikleri (çapa dönüşümüyle taşınmış, kırmızı) üst üste; ön kol tabanında önden, yandan, uçtan ve ön kol
+    /// ortasından kesit (kesitte yalnız kadın: beyaz, yalnız erkek: kırmızı, ikisi: sarı). Boylar ve iki yönlü yüzey
+    /// uzaklıkları yazılır. `ADAPT_DUMP` ile hat çalışmış olmalı (`FITBONE:` girdileri); `DUMP=<dosya> cargo test
+    /// --release -p anatomy-prep -- --ignored bone_fit_view --nocapture`; çıktı `muscle-split-work/kemik-oturtma.png`.
+    #[test]
+    #[ignore]
+    fn bone_fit_view() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dump = cache::read_parts(Path::new(&std::env::var("DUMP").expect("DUMP"))).unwrap();
+        let fem = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let get = |set: &'_ [cache::CachedPart], k: &str| set.iter().position(|p| p.key == k);
+        let pairs = [
+            ("BH:RADIUS_RIGHT", "FITBONE:right radius"),
+            ("BH:ULNA_RIGHT", "FITBONE:right ulna"),
+            ("BH:HUMERUS_RIGHT", "FITBONE:right humerus"),
+        ];
+        let fb: Vec<&cache::CachedPart> = pairs.iter().map(|(f, _)| &fem[get(&fem, f).expect(f)]).collect();
+        let mb: Vec<&cache::CachedPart> = pairs.iter().map(|(_, m)| &dump[get(&dump, m).expect(m)]).collect();
+        let v3 = |p: &cache::CachedPart| -> Vec<icp::V3> { p.positions.iter().map(|q| q.map(f64::from)).collect() };
+        let length = |p: &cache::CachedPart| {
+            let pts = v3(p);
+            let (c, ax) = arm::pca(&pts);
+            let proj: Vec<f64> = pts.iter().map(|q| (0..3).map(|i| (q[i] - c[i]) * ax[0][i]).sum()).collect();
+            let (lo, hi) = proj.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            ((hi - lo) * 1000.0, c, ax[0])
+        };
+        let mean_dist = |a: &[icp::V3], b: &[icp::V3]| {
+            let g = icp::Grid::new(b.to_vec(), 0.004);
+            let step = (a.len() / 3000).max(1);
+            let d: Vec<f64> = a.iter().step_by(step).map(|p| g.nearest(*p, 0.1).map_or(100.0, |x| x.1.sqrt() * 1000.0)).collect();
+            d.iter().sum::<f64>() / d.len() as f64
+        };
+        for (k, (f, m)) in fb.iter().zip(&mb).enumerate() {
+            let (lf, cf, af) = length(f);
+            let (lm, cm, am) = length(m);
+            let ang = (0..3).map(|i| af[i] * am[i]).sum::<f64>().abs().clamp(0.0, 1.0).acos().to_degrees();
+            let off = (0..3).map(|i| (cf[i] - cm[i]).powi(2)).sum::<f64>().sqrt() * 1000.0;
+            println!(
+                "{}: boy kadın {lf:.0} mm, erkek oturtulmuş {lm:.0} mm; eksen farkı {ang:.1}°, merkez farkı {off:.1} mm; yüzey uzaklığı erkek->kadın {:.1} mm, kadın->erkek {:.1} mm",
+                pairs[k].0,
+                mean_dist(&v3(m), &v3(f)),
+                mean_dist(&v3(f), &v3(m))
+            );
+        }
+        // Görüş tabanı: kadının ön kolu (ulna ekseni yukarı, ulnadan radiusa sağ).
+        let (_, cu, up) = length(fb[1]);
+        let (_, cr, _) = length(fb[0]);
+        let (_, ch, _) = length(fb[2]);
+        let mut up = up;
+        if (0..3).map(|i| up[i] * (ch[i] - cu[i])).sum::<f64>() < 0.0 {
+            up = up.map(|x| -x);
+        }
+        let d = [0, 1, 2].map(|i| cr[i] - cu[i]);
+        let kk = (0..3).map(|i| d[i] * up[i]).sum::<f64>();
+        let mut r = [0, 1, 2].map(|i| d[i] - kk * up[i]);
+        let l = (0..3).map(|i| r[i] * r[i]).sum::<f64>().sqrt();
+        r = r.map(|x| x / l);
+        let e = [up[1] * r[2] - up[2] * r[1], up[2] * r[0] - up[0] * r[2], up[0] * r[1] - up[1] * r[0]];
+        let [r, up, e] = [r, up, e].map(|v| v.map(|x| x as f32));
+        let center = [0, 1, 2].map(|i| (cu[i] as f32 + ch[i] as f32) / 2.0);
+        let span = 0.6f32;
+        let neg = |v: [f32; 3]| v.map(|x| -x);
+        let white = [235.0, 235.0, 225.0];
+        let red = [230.0, 70.0, 60.0];
+        let cell = 500usize;
+        let (w, h) = (cell * 4, cell);
+        let mut px = vec![24u8; w * h * 3];
+        let views = [[r, up, e], [e, up, neg(r)], [r, neg(e), neg(up)]];
+        for (vi, basis) in views.into_iter().enumerate() {
+            // Kadın ve erkek ayrı çizilip yan yana değil, üst üste: önce kadın, sonra erkek (z-tamponu ortak değil:
+            // ikisini tek panelde birlikte çizmek için tek çağrı).
+            let mut meshes: Vec<(&[[f32; 3]], &[u32], [f32; 3])> = Vec::new();
+            for b in &fb {
+                meshes.push((&b.positions, &b.indices, white));
+            }
+            for b in &mb {
+                meshes.push((&b.positions, &b.indices, red));
+            }
+            let c = if vi == 2 { [0, 1, 2].map(|i| cu[i] as f32) } else { center };
+            let sp = if vi == 2 { span * 0.4 } else { span };
+            draw_panel(&mut px, w, vi * cell, 0, cell, &Panel { meshes, basis, center: c, span: sp });
+        }
+        // Kesit: ulna merkezinden 3 cm el yönüne.
+        let vf: Vec<_> = fb.iter().filter_map(|b| overlap::voxels(&b.key, &b.positions, &b.indices)).collect();
+        let vm: Vec<_> = mb.iter().filter_map(|b| overlap::voxels(&b.key, &b.positions, &b.indices)).collect();
+        let mid = [0, 1, 2].map(|i| cu[i] as f32 - 0.03 * up[i]);
+        let s_span = 0.12f32;
+        for y in 0..cell {
+            for x in 0..cell {
+                let a = (x as f32 / cell as f32 - 0.5) * s_span;
+                let b = (0.5 - y as f32 / cell as f32) * s_span;
+                let q = [0, 1, 2].map(|i| mid[i] + a * r[i] + b * e[i]);
+                let g = q.map(|v| (v as f64 * 1000.0 + 1000.0).round() as usize);
+                let inf = vf.iter().any(|v| v.contains(g));
+                let inm = vm.iter().any(|v| v.contains(g));
+                let col: [f32; 3] = match (inf, inm) {
+                    (true, true) => [240.0, 220.0, 60.0],
+                    (true, false) => white,
+                    (false, true) => red,
+                    _ => continue,
+                };
+                let o = (y * w + 3 * cell + x) * 3;
+                for i in 0..3 {
+                    px[o + i] = col[i] as u8;
+                }
+            }
+        }
+        let out = root.join("data/raw/nlm-vhf/derived/muscle-split-work/kemik-oturtma.png");
+        write_rgb_png(&out, w, h, &px);
+        println!("yazıldı: {}", out.display());
     }
 
     /// Kırışıklık teşhisi (13 Ara 2026): bir kasın hedef yüzeyi (NLM etiketi), şablonu (erkekten uyarlanmış) ve

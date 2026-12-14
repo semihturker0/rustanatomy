@@ -292,6 +292,7 @@ pub fn fit_anchors<'a>(
     };
     let mut out: Vec<(Similarity, IcpResult)> = Vec::with_capacity(anchors.len());
     let mut report = Vec::new();
+    let (mut gated, mut far, mut scales) = (Vec::new(), Vec::new(), Vec::new());
     for a in anchors {
         let mp: Vec<&ObjPart> = a.male.iter().flat_map(|f| male(f)).collect();
         let fp: Vec<&ObjPart> = a
@@ -305,7 +306,7 @@ pub fn fit_anchors<'a>(
         let src = sample(&mp, 6_000);
         let dst = sample(&fp, 40_000);
         let r = match a.parent {
-            None => icp::icp(&src, dst, opts(0.2, 0.1)),
+            None => icp::icp(&src, dst.clone(), opts(0.2, 0.1)),
             Some(p) => {
                 // Ebeveynin dönüşümü + ağırlık merkezlerini çakıştıran öteleme (el gibi uzak düşen gruplar için).
                 let mut base = out[p].0;
@@ -327,7 +328,7 @@ pub fn fit_anchors<'a>(
                     }
                     let mut init = about(cm, rot_between(am[0], axf)).compose(&base);
                     init.trans = [0, 1, 2].map(|i| init.trans[i] + cf[i] - cm[i]);
-                    let alt = icp::icp_from(&src, dst, opts(0.2, 0.08), init);
+                    let alt = icp::icp_from(&src, dst.clone(), opts(0.2, 0.08), init);
                     if alt.rms < best.rms {
                         best = alt;
                     }
@@ -335,9 +336,58 @@ pub fn fit_anchors<'a>(
                 best
             }
         };
+        let mut r = r;
+        if a.parent.is_some() {
+            // Ölçek kapısı: serbest ölçek kemiği küçültüp kadın kemiğinin bir parçasına sokabilir (tek yönlü rms bunu
+            // ödüllendirir). Gövdenin ölçeğinden fazla saparsa ölçek sınıra sabitlenip yeniden oturtulur.
+            let s_ref = out[0].0.scale;
+            let (lo, hi) = (s_ref * (1.0 - SCALE_GATE), s_ref * (1.0 + SCALE_GATE));
+            let s = r.transform.scale;
+            if !(lo..=hi).contains(&s) {
+                let c = s.clamp(lo, hi);
+                let free_c = centroid(&src.iter().map(|q| r.transform.apply(*q)).collect::<Vec<_>>());
+                let cf = centroid(&dst);
+                let mut best: Option<(f64, IcpResult)> = None;
+                for target in [cf, free_c] {
+                    let mut init = Similarity {
+                        scale: c,
+                        ..r.transform
+                    };
+                    let cm = centroid(&src.iter().map(|q| init.apply(*q)).collect::<Vec<_>>());
+                    init.trans = [0, 1, 2].map(|i| init.trans[i] + target[i] - cm[i]);
+                    let fixed = icp_fixed_scale(&src, dst.clone(), opts(0.2, 0.08), init);
+                    let (m2f, f2m) = two_way(&src, &dst, &fixed.transform);
+                    if best.as_ref().is_none_or(|b| m2f + f2m < b.0) {
+                        best = Some((m2f + f2m, fixed));
+                    }
+                }
+                let (_, fixed) = best.expect("iki başlangıç");
+                gated.push(format!("{} {:.2}->{:.2}", a.name, s / s_ref, c / s_ref));
+                r = fixed;
+            }
+        }
+        let (m2f, f2m) = two_way(&src, &dst, &r.transform);
+        if f2m > 0.006 {
+            far.push(format!("{} {:.1}/{:.1}", a.name, m2f * 1000.0, f2m * 1000.0));
+        }
+        scales.push(r.transform.scale / out.first().map_or(r.transform.scale, |x| x.0.scale));
         report.push(format!("{} {:.1}", a.name, r.rms * 1000.0));
         out.push((r.transform, r));
     }
+    scales.sort_by(f64::total_cmp);
+    println!(
+        "uyarlama: ölçek kapısı (gövdeye göre ±{:.0}%): {} kemik sabitlendi{}; ölçek oranı min {:.2} ortanca {:.2} maks {:.2}",
+        SCALE_GATE * 100.0,
+        gated.len(),
+        if gated.is_empty() { String::new() } else { format!(": {}", gated.join(", ")) },
+        scales[0],
+        scales[scales.len() / 2],
+        scales[scales.len() - 1]
+    );
+    println!(
+        "uyarlama: kadından erkeğe ortalama > 6 mm olanlar (erkek->kadın/kadın->erkek mm): {}",
+        if far.is_empty() { "yok".to_owned() } else { far.join(", ") }
+    );
     let bad: Vec<&String> = report
         .iter()
         .filter(|s| {
@@ -360,6 +410,46 @@ pub fn fit_anchors<'a>(
         }
     );
     Ok(out)
+}
+
+/// Çapa ölçeğinin gövde ölçeğinden en fazla bağıl sapması.
+pub const SCALE_GATE: f64 = 0.15;
+
+/// Ölçeği `init.scale`'de sabit tutan ICP: kaynak önceden ölçeklenir, ölçeksiz oturtulur, sonra birleştirilir.
+fn icp_fixed_scale(src: &[V3], dst: Vec<V3>, o: IcpOptions, init: Similarity) -> IcpResult {
+    let pre = Similarity {
+        scale: init.scale,
+        ..Similarity::IDENTITY
+    };
+    let scaled: Vec<V3> = src.iter().map(|p| pre.apply(*p)).collect();
+    let mut r = icp::icp_from(
+        &scaled,
+        dst,
+        IcpOptions {
+            with_scale: false,
+            ..o
+        },
+        Similarity { scale: 1.0, ..init },
+    );
+    r.transform = r.transform.compose(&pre);
+    r
+}
+
+/// İki yönlü ortalama uzaklık (metre): (taşınmış erkek -> kadın, kadın -> taşınmış erkek). 5 cm'de kırpılır.
+fn two_way(src: &[V3], dst: &[V3], t: &Similarity) -> (f64, f64) {
+    const CAP: f64 = 0.05;
+    let mean = |from: &[V3], to: &[V3]| {
+        let grid = Grid::new(to.to_vec(), 0.008);
+        let step = (from.len() / 4_000).max(1);
+        let ds: Vec<f64> = from
+            .iter()
+            .step_by(step)
+            .map(|p| grid.nearest(*p, CAP).map_or(CAP, |(_, d)| d.sqrt()))
+            .collect();
+        ds.iter().sum::<f64>() / ds.len().max(1) as f64
+    };
+    let moved: Vec<V3> = src.iter().map(|q| t.apply(*q)).collect();
+    (mean(&moved, dst), mean(dst, &moved))
 }
 
 /// Erkek çerçevesindeki çapa noktaları (ağırlık hesabı için), çapa sırasıyla etiketli.
@@ -392,6 +482,14 @@ impl Skin {
             labels,
             transforms,
         }
+    }
+
+    /// İki çapanın dönmeleri arasındaki açı (derece); çapa adıyla.
+    pub fn relative_angle(&self, a: usize, b: usize) -> f64 {
+        let (ra, rb) = (&self.transforms[a].rot, &self.transforms[b].rot);
+        // iz(Ra^T Rb) = Σ_ij Ra[i][j] Rb[i][j]
+        let tr: f64 = (0..3).flat_map(|i| (0..3).map(move |j| (i, j))).map(|(i, j)| ra[i][j] * rb[i][j]).sum();
+        ((tr - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
     }
 
     /// Bir erkek köşesini kadına taşır: en yakın çapadan başlayıp yakın komşu çapalarla karışım.
