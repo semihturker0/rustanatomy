@@ -228,7 +228,8 @@ impl SkinField {
 }
 
 /// `pivot` etrafında, `axes` eksenleri etrafındaki küçük dönmelerle (açı ızgarası, sonra incelt)
-/// `pts`'in deri cezasını en aza indiren dönmeyi bulur. Dönen: (dönme, maliyet önce, sonra).
+/// `pts`'in deri cezasını en aza indiren dönmeyi bulur. Dönen: (dönme, maliyet önce, sonra, eksen açıları
+/// derece). Dönme: önce `axes[0]` etrafında, sonra `axes[1]`… (dünya eksenleri).
 pub fn optimize_rotation(
     skin: &SkinField,
     pts: &[V3],
@@ -236,7 +237,7 @@ pub fn optimize_rotation(
     axes: &[V3],
     range_deg: f64,
     margin: f64,
-) -> ([[f64; 3]; 3], f64, f64) {
+) -> ([[f64; 3]; 3], f64, f64, Vec<f64>) {
     let rotate = |angles: &[f64]| -> [[f64; 3]; 3] {
         let mut r = Similarity::IDENTITY.rot;
         for (a, ang) in axes.iter().zip(angles) {
@@ -287,7 +288,7 @@ pub fn optimize_rotation(
         }
         step /= 2.0;
     }
-    (rotate(&best), before, best_cost)
+    (rotate(&best), before, best_cost, best)
 }
 
 /// `v`ye dik iki birim eksen.
@@ -351,7 +352,12 @@ pub fn fit(
     let (h0, h1) = span(&h, ch, ah0);
     // Omuz eklemi: humerus başının merkezi (tepeden ~2 cm içeride).
     let s = add(cu, mul(au, u0 + 0.022));
-    let e = mid(add(cu, mul(au, u1)), add(cf, mul(af, f0)));
+    // Dirsek: menteşe eklemi. Merkez humerusun eklem yüzünde (distal ucun 12 mm içi; ön kol kemiklerinin üst
+    // ucu BT görüş alanında kesik, orta nokta eklemin ~3 cm altına düşüyordu: 14 Ara 2026). Eksen: BT'deki kıvrık
+    // duruşta humerus ve ön kol eksenlerinin ikisine de dik yön (menteşe ekseni ikisine de diktir).
+    let e = add(cu, mul(au, u1 - 0.012));
+    let hinge = norm(cross(au, af));
+    let _ = f0;
     let w = mid(add(cf, mul(af, f1)), add(ch, mul(ah0, h0)));
 
     let skin_pts: Vec<V3> = sample(&[skin], 400_000)
@@ -365,19 +371,73 @@ pub fn fit(
         .max_by(|a, b| a[0].abs().total_cmp(&b[0].abs()))
         .unwrap();
 
-    // 1. Üst kol
+    // Deri içinde kalma inceltmesi: deri ekseni yalnız başlangıç; her segment eklemi etrafında deri içinde
+    // kalacak şekilde döner (obez kolda kemik derinin ortasında değil; dirsek arkası ve avuç taşıyordu).
+    let field = SkinField::new(skin);
+    let pts_of = |ps: &[&ObjPart], t: &Similarity| -> Vec<V3> {
+        sample(ps, 3_000).into_iter().map(|q| t.apply(q)).collect()
+    };
+    let matmul = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| -> [[f64; 3]; 3] {
+        let mut m = [[0.0; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+            }
+        }
+        m
+    };
+
+    // 1. Üst kol: deri eksenine, sonra omuz etrafında incelt (iki dik eksen). Humerusun kendi ekseni etrafındaki
+    //    dönmesi 2. adımda dirseğe göre seçilir.
     let lu = dot(sub(e, s), sub(e, s)).sqrt();
     let (gu, nu) = centerline(&skin_pts, s, sub(tip, s), lu, 0.065);
-    let r1 = rot_between(au, gu);
-    let t_upper = about(s, r1).compose(&base);
-    // 2. Ön kol (dirsek, humerusla birlikte taşınmış haliyle)
-    let e1 = about(s, r1).apply(e);
-    let af1 = mat_vec(&r1, af);
+    let r1a = rot_between(au, gu);
+    let t_up0 = about(s, r1a).compose(&base);
+    let out_up0 = field.outside(&pts_of(upper, &t_up0));
+    let (ru, ..) = optimize_rotation(&field, &pts_of(upper, &t_up0), s, &perpendiculars(gu), 35.0, 0.008);
+    let r1b = matmul(ru, r1a);
+    let gu_b = mat_vec(&ru, gu);
+    let e1 = about(s, r1b).apply(e);
+
+    // 2. Ön kol. Omuz bilyeli eklem: humerus kendi ekseni (gu_b) etrafında da döner; açı, dirsek menteşesinin deri
+    //    ön kol eksenine dik düşeceği en küçük dönme (ön kol yalnız menteşeyle oraya bükülebilsin; e1 bu eksende,
+    //    yerinde kalır): a + b cos ψ + c sin ψ = 0. Sonra ön kol yalnız menteşe etrafında bükülür (en kısa yoldan
+    //    dönme ön kolu kendi ekseni etrafında da çeviriyordu: dirsekte imkânsız 60-70° burulma, 14 Ara 2026).
     let lf = dot(sub(w, e), sub(w, e)).sqrt();
     let (gf, nf) = centerline(&skin_pts, e1, sub(tip, e1), lf, 0.05);
-    let r2 = rot_between(af1, gf);
-    let chain_f = about(e1, r2).compose(&about(s, r1));
+    let hinge_b = mat_vec(&r1b, hinge);
+    let hpar = mul(gu_b, dot(hinge_b, gu_b));
+    let hperp = sub(hinge_b, hpar);
+    let hc = cross(gu_b, hperp);
+    let (a, b, c) = (dot(hpar, gf), dot(hperp, gf), dot(hc, gf));
+    let phi = c.atan2(b);
+    let d = (-a / b.hypot(c).max(1e-12)).clamp(-1.0, 1.0).acos();
+    let wrap = |x: f64| (x + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+    let shoulder_twist = [wrap(phi + d), wrap(phi - d)]
+        .into_iter()
+        .min_by(|x, y| x.abs().total_cmp(&y.abs()))
+        .unwrap();
+    let r1 = matmul(rot_axis(gu_b, shoulder_twist), r1b);
+    let t_upper = about(s, r1).compose(&base);
+    let af1 = mat_vec(&r1, af);
+    let hinge1 = mat_vec(&r1, hinge);
+    let flat = |v: V3| norm(sub(v, mul(hinge1, dot(v, hinge1))));
+    let (pa, pg) = (flat(af1), flat(gf));
+    let flex = dot(cross(pa, pg), hinge1).atan2(dot(pa, pg));
+    let r2 = rot_axis(hinge1, flex);
+    let off_hinge = dot(mat_vec(&r2, af1), gf).clamp(-1.0, 1.0).acos().to_degrees();
+    let chain_f0 = about(e1, r2).compose(&about(s, r1));
+    let t_fore0 = chain_f0.compose(&base);
+    let out_fore0 = field.outside(&pts_of(fore, &t_fore0));
+    // İnceltme de anatomik: dirsek bükülmesi, sonra humerusun kendi ekseni etrafında dönme (eksen e1'den geçer;
+    // aynı dönme humerusa da uygulanır). Yalnız menteşeyle sağ ön kol derinin %43 dışında kalıyordu.
+    let hum_axis = mat_vec(&r1, au);
+    let (rf, _, _, ang) =
+        optimize_rotation(&field, &pts_of(fore, &t_fore0), e1, &[hinge1, hum_axis], 80.0, 0.006);
+    let t_upper = about(s, rot_axis(hum_axis, ang[1].to_radians())).compose(&t_upper);
+    let chain_f = about(e1, rf).compose(&chain_f0);
     let t_fore = chain_f.compose(&base);
+
     // 3. El
     let w2 = chain_f.apply(w);
     let ah2 = norm(mat_vec(&chain_f.rot, ah0));
@@ -412,57 +472,12 @@ pub fn fit(
         twist = dot(cross(pb, ps), gh).atan2(dot(pb, ps));
     }
     let r4 = rot_axis(gh, twist);
-    let t_hand = about(w2, r4).compose(&chain_h).compose(&base);
-
-    // 4. İncelt: deri ekseni yalnız başlangıç; her segment eklemi etrafında deri içinde kalacak şekilde döner
-    //    (obez kolda kemik derinin ortasında değil; yandan bakınca dirsek arkası ve avuç taşıyordu).
-    let field = SkinField::new(skin);
-    let pts_of = |ps: &[&ObjPart], t: &Similarity| -> Vec<V3> {
-        sample(ps, 3_000).into_iter().map(|q| t.apply(q)).collect()
-    };
-    let out_before = [
-        field.outside(&pts_of(upper, &t_upper)),
-        field.outside(&pts_of(fore, &t_fore)),
-        field.outside(&pts_of(hand, &t_hand)),
-    ];
-    let (ru, ..) = optimize_rotation(
-        &field,
-        &pts_of(upper, &t_upper),
-        s,
-        &perpendiculars(gu),
-        35.0,
-        0.008,
-    );
-    let adj_u = about(s, ru);
-    let (t_upper, t_fore, t_hand) = (
-        adj_u.compose(&t_upper),
-        adj_u.compose(&t_fore),
-        adj_u.compose(&t_hand),
-    );
-    let e1b = adj_u.apply(e1);
-    let gf_b = mat_vec(&ru, gf);
-    let (rf, ..) = optimize_rotation(
-        &field,
-        &pts_of(fore, &t_fore),
-        e1b,
-        &perpendiculars(gf_b),
-        45.0,
-        0.006,
-    );
-    let adj_f = about(e1b, rf);
-    let (t_fore, t_hand) = (adj_f.compose(&t_fore), adj_f.compose(&t_hand));
-    let w2b = adj_f.apply(adj_u.apply(w2));
-    let gh_b = mat_vec(&rf, mat_vec(&ru, gh));
-    let [p1, p2] = perpendiculars(gh_b);
-    let (rh, ..) = optimize_rotation(
-        &field,
-        &pts_of(hand, &t_hand),
-        w2b,
-        &[p1, p2, gh_b],
-        45.0,
-        0.004,
-    );
-    let t_hand = about(w2b, rh).compose(&t_hand);
+    let t_hand0 = about(w2, r4).compose(&chain_h).compose(&base);
+    let out_hand0 = field.outside(&pts_of(hand, &t_hand0));
+    let [p1, p2] = perpendiculars(gh);
+    let (rh, ..) = optimize_rotation(&field, &pts_of(hand, &t_hand0), w2, &[p1, p2, gh], 45.0, 0.004);
+    let t_hand = about(w2, rh).compose(&t_hand0);
+    let out_before = [out_up0, out_fore0, out_hand0];
     let out_after = [
         field.outside(&pts_of(upper, &t_upper)),
         field.outside(&pts_of(fore, &t_fore)),
@@ -476,14 +491,17 @@ pub fn fit(
             .to_degrees()
     };
     let report = format!(
-        "deri ekseni: omuz {:.0}°, dirsek {:.0}°, bilek {:.0}°, avuç {:.0}° (deri noktası {nu}/{nf}/{nh}); \
-         inceltme: {:.0}°/{:.0}°/{:.0}°; deri dışı %: üst kol {:.0}->{:.0}, ön kol {:.0}->{:.0}, el {:.0}->{:.0}",
-        deg(&r1),
+        "deri ekseni: omuz {:.0}° (kendi ekseninde {:.0}°), dirsek {:.0}° (menteşe; deri ekseniyle kalan açı {off_hinge:.0}°), bilek {:.0}°, avuç {:.0}° (deri noktası {nu}/{nf}/{nh}); \
+         inceltme: {:.0}°/{:.0}° (menteşe {:.0}°, omuz dönmesi {:.0}°)/{:.0}°; deri dışı %: üst kol {:.0}->{:.0}, ön kol {:.0}->{:.0}, el {:.0}->{:.0}",
+        deg(&r1a),
+        shoulder_twist.to_degrees(),
         deg(&r2),
         deg(&r3),
         twist.to_degrees(),
         deg(&ru),
         deg(&rf),
+        ang[0],
+        ang[1],
         deg(&rh),
         out_before[0] * 100.0,
         out_after[0] * 100.0,
