@@ -529,7 +529,7 @@ pub struct Skin {
     grid: Grid,
     labels: Vec<usize>,
     transforms: Vec<Similarity>,
-    /// Çift kuaterniyonlu harmanlama (`ADAPT_DQS=1`); yoksa doğrusal.
+    /// Çift kuaterniyonlu harmanlama (varsayılan, 14 Ara 2026: binme %19,0 -> %18,2); `ADAPT_DQS=0` doğrusal.
     pub dual: bool,
 }
 
@@ -555,7 +555,7 @@ impl Skin {
             grid: Grid::new(pts, 0.01),
             labels,
             transforms,
-            dual: std::env::var("ADAPT_DQS").is_ok_and(|v| v == "1"),
+            dual: std::env::var("ADAPT_DQS").map_or(true, |v| v != "0"),
         }
     }
 
