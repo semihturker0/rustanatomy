@@ -7,7 +7,7 @@
 //! 2. Kas köşeleri en yakın (en çok 3) çapanın dönüşümlerinin ağırlıklı karışımıyla taşınır
 //!    (doğrusal "skinning"): iki kemik arasındaki kas (ör. pektoral: göğüs -> humerus) kopmaz.
 
-use crate::arm::{about, pca, rot_between};
+use crate::arm::{about, pca, rot_axis, rot_between};
 use crate::icp::{self, Grid, IcpOptions, IcpResult, Similarity, V3};
 use crate::obj::ObjPart;
 use crate::vhf::sample;
@@ -300,7 +300,7 @@ pub fn fit_anchors<'a>(
     };
     let mut out: Vec<(Similarity, IcpResult)> = Vec::with_capacity(anchors.len());
     let mut report = Vec::new();
-    let (mut gated, mut far, mut scales) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut gated, mut far, mut scales, mut rolled) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let fills: Vec<&str> = anchors.iter().filter_map(|a| a.fill.as_deref()).collect();
     let missing: Vec<&str> = fills.iter().copied().filter(|k| female(k).is_none()).collect();
     println!(
@@ -404,6 +404,28 @@ pub fn fit_anchors<'a>(
                 r = fixed;
             }
         }
+        if a.long && a.parent.is_some() {
+            // Dönme taraması: uzun kemiğin şaftı silindire yakın; ICP kendi ekseni etrafında yanlış bir yerel en iyiye
+            // takılabiliyor (kadının humerusu omuzda döndürülünce sol humerus -30°, sol radius +150° daha iyiydi,
+            // 14 Ara 2026). 30° adımla döndürüp ölçeği sabit oturt, iki yönlü uzaklığı en küçük olanı al.
+            let moved: Vec<V3> = src.iter().map(|q| r.transform.apply(*q)).collect();
+            let (cm, am) = pca(&moved);
+            let (m0, f0) = two_way(&src, &dst, &r.transform);
+            let mut best: (f64, Option<IcpResult>, i32) = (m0 + f0, None, 0);
+            for k in 1..12 {
+                let deg = 30 * k;
+                let init = about(cm, rot_axis(am[0], (deg as f64).to_radians())).compose(&r.transform);
+                let cand = icp_fixed_scale(&src, dst.clone(), opts(0.2, 0.08), init);
+                let (m2f, f2m) = two_way(&src, &dst, &cand.transform);
+                if m2f + f2m < best.0 - 2e-4 {
+                    best = (m2f + f2m, Some(cand), deg);
+                }
+            }
+            if let (cost, Some(cand), deg) = best {
+                rolled.push(format!("{} {deg}° ({:.1}->{:.1} mm)", a.name, (m0 + f0) * 1000.0, cost * 1000.0));
+                r = cand;
+            }
+        }
         let (m2f, f2m) = two_way(&src, &dst, &r.transform);
         if f2m > 0.006 {
             far.push(format!("{} {:.1}/{:.1}", a.name, m2f * 1000.0, f2m * 1000.0));
@@ -421,6 +443,10 @@ pub fn fit_anchors<'a>(
         scales[0],
         scales[scales.len() / 2],
         scales[scales.len() - 1]
+    );
+    println!(
+        "uyarlama: dönme taraması (uzun kemik, 30° adım; 0,2 mm'den iyiyse): {}",
+        if rolled.is_empty() { "değişen yok".to_owned() } else { rolled.join(", ") }
     );
     println!(
         "uyarlama: kadından erkeğe ortalama > 6 mm olanlar (erkek->kadın/kadın->erkek mm): {}",

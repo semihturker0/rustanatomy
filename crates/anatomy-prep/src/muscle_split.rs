@@ -1350,8 +1350,9 @@ mod tests {
         );
         // Atlas (önbellekli). Gövde: renk dokusu (maskeden bağımsız, önbellek her maskeyle geçerli).
         // v3: boşaltım etiketleri (VHF kalça/uyluk kasları) da atlasta. v4: uyarlanmış kaslar düzeltilmiş kemik
-        // oturtmasıyla (ölçek kapısı, kol dolguları, uç hizalama; 14 Ara 2026).
-        let ac = big.join("atlas-v4.bin");
+        // oturtmasıyla (ölçek kapısı, kol dolguları, uç hizalama; 14 Ara 2026). v5: dirsek menteşesi ve uzun kemik
+        // dönme taraması.
+        let ac = big.join("atlas-v5.bin");
         let atlas = read_atlas_cache(&ac).unwrap_or_else(|| {
             let parts =
                 crate::cache::read_parts(&Path::new(DEBUG).join(crate::cache::PARTS)).unwrap();
