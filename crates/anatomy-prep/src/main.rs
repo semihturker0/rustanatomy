@@ -2329,6 +2329,42 @@ mod tests {
         println!("yazıldı: {}", out.display());
     }
 
+    /// Kas hacmi teşhisi: uyarlanmış her kasın (`MALE:`/`NLM:`) hacmi / erkeğin özgün kasınınki (`ORIG:`), ve
+    /// sınırlayıcı kutunun en uzun kenarı oranı. Şişen ya da ezilen kasları bulmak için; TSV
+    /// `muscle-split-work/hacim.tsv`. `DUMP=<dosya> cargo test --release -p anatomy-prep -- --ignored
+    /// muscle_volume_audit --nocapture`.
+    #[test]
+    #[ignore]
+    fn muscle_volume_audit() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dump = cache::read_parts(Path::new(&std::env::var("DUMP").expect("DUMP"))).unwrap();
+        let fem = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let extent = |p: &[[f32; 3]]| {
+            let (lo, hi) = obj::bounds(p);
+            (0..3).map(|i| hi[i] - lo[i]).fold(0.0f32, f32::max) as f64
+        };
+        let mut tsv = String::from("fma	kaynak	hacim_oran	boy_oran	ozgun_cm3
+");
+        for o in dump.iter().filter(|p| p.key.starts_with("ORIG:")) {
+            let fma = &o.key[5..];
+            let Some(a) = fem.iter().find(|p| p.key == format!("MALE:{fma}") || p.key == format!("NLM:{fma}")) else {
+                continue;
+            };
+            let vo = simplify::volume(&o.positions, &o.indices).abs();
+            let va = simplify::volume(&a.positions, &a.indices).abs();
+            tsv += &format!(
+                "{fma}\t{}\t{:.2}\t{:.2}\t{:.1}\n",
+                a.key.split(':').next().unwrap(),
+                va / vo.max(1e-12),
+                extent(&a.positions) / extent(&o.positions).max(1e-12),
+                vo * 1e6
+            );
+        }
+        let out = root.join("data/raw/nlm-vhf/derived/muscle-split-work/hacim.tsv");
+        std::fs::write(&out, tsv).unwrap();
+        println!("yazıldı: {}", out.display());
+    }
+
     /// Sağ dirsek yakından: sütunlar kadın (BoneHub kemikleri + görüş alanı dışı dolgular mavi), oturtulmuş erkek,
     /// ikisi üst üste; satırlar iki yön (önden: radius sağda; yandan: 90° döndürülmüş). Kadın: humerus beyaz,
     /// radius açık sarı, ulna açık yeşil. Erkek: humerus kırmızı, radius turuncu, ulna mor. Yukarı: kadının
