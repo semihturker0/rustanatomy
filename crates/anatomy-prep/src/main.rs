@@ -406,7 +406,9 @@ fn main() -> Result<()> {
         if let (true, Some(frames)) = (with_bonehub, &female_frames) {
             add_nlm_muscles(&nlm_dir(&raw_root), frames, &mut nodes, &mut systems_of)?;
         }
-        skin_outside_report(&nodes, &systems_of);
+        skin_outside_report(&nodes, &systems_of, "önce");
+        pull_muscles_inside_skin(&mut nodes, &systems_of);
+        skin_outside_report(&nodes, &systems_of, "sonra");
         let info: BTreeMap<&str, &hra::HraNode> =
             nodes.iter().map(|n| (n.key.as_str(), n)).collect();
 
@@ -1118,7 +1120,7 @@ fn nlm_dir(raw_root: &Path) -> PathBuf {
 /// kesitlerinden"), değilse erkek hali kalır. Döner: dönüştürülen FMA'lar. Dosyalar yoksa hiçbir şey yapmaz.
 /// Kas başına deri dışı oranı (14 Ara 2026): köşelerin kadın derisinin (`HRA:VH_F_skin`) 2 mm'den fazla dışında
 /// kalan payı. Kaynak başına (`NLM:` / `MALE:`) ortanca, %10'u aşan sayısı ve en kötüler yazdırılır.
-fn skin_outside_report(nodes: &[hra::HraNode], systems: &BTreeMap<String, System>) {
+fn skin_outside_report(nodes: &[hra::HraNode], systems: &BTreeMap<String, System>, tag: &str) {
     let Some(skin) = nodes.iter().find(|n| n.key == "HRA:VH_F_skin").and_then(|n| n.part.as_ref()) else {
         return;
     };
@@ -1144,7 +1146,7 @@ fn skin_outside_report(nodes: &[hra::HraNode], systems: &BTreeMap<String, System
         let mut v: Vec<f64> = rows.iter().map(|r| r.0).collect();
         v.sort_by(f64::total_cmp);
         println!(
-            "deri dışı ({src} {} kas, 2 mm'den dışarıda köşe): ortanca {:.1}%, %10'u aşan {}; en kötü: {}",
+            "deri dışı {tag} ({src} {} kas, 2 mm'den dışarıda köşe): ortanca {:.1}%, %10'u aşan {}; en kötü: {}",
             rows.len(),
             v[v.len() / 2] * 100.0,
             rows.iter().filter(|r| r.0 > 0.1).count(),
@@ -1155,6 +1157,29 @@ fn skin_outside_report(nodes: &[hra::HraNode], systems: &BTreeMap<String, System
                 .join(", ")
         );
     }
+}
+
+/// Kasları (`NLM:`, `MALE:`) deri içine çeker (`arm::SkinField::pull_inside`): 1 mm içeride, 5 cm'den dışarıdaki
+/// köşeye dokunmadan, itme 15 turda komşulara yayılır.
+fn pull_muscles_inside_skin(nodes: &mut [hra::HraNode], systems: &BTreeMap<String, System>) {
+    let Some(skin) = nodes.iter().find(|n| n.key == "HRA:VH_F_skin").and_then(|n| n.part.clone()) else {
+        return;
+    };
+    let field = arm::SkinField::new(&skin);
+    let (mut muscles, mut verts) = (0, 0);
+    for n in nodes.iter_mut() {
+        if !(n.key.starts_with("NLM:") || n.key.starts_with("MALE:")) || systems.get(&n.key) != Some(&System::Muscular) {
+            continue;
+        }
+        let Some(p) = n.part.as_mut() else { continue };
+        let k = field.pull_inside(&mut p.positions, &p.indices, 0.001, 0.05, 15);
+        if k > 0 {
+            muscles += 1;
+            verts += k;
+            p.normals.clear();
+        }
+    }
+    println!("deri içine çekme: {muscles} kas, {verts} köşe itildi");
 }
 
 fn add_nlm_muscles(

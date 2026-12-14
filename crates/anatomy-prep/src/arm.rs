@@ -221,6 +221,85 @@ impl SkinField {
             / pts.len().max(1) as f64
     }
 
+    /// Derinlik ve içe doğru birim yön (en yakın deri noktasının normalinin tersi).
+    pub fn depth_inward(&self, p: V3) -> (f64, V3) {
+        match self.grid.nearest_index(p, 0.3) {
+            Some((i, _)) => {
+                let n = self.normals[i];
+                (-dot(sub(p, self.grid_point(i)), n), mul(n, -1.0))
+            }
+            None => (-0.3, [0.0; 3]),
+        }
+    }
+
+    /// Bir ağı deri içine çeker (14 Ara 2026; kollar katı taşındığı için omuz/el/ön kol kasları deriden
+    /// taşıyordu). Derinin `margin` içinde olmayan köşe içe doğru o kadar itilir; itme ağ üzerinde komşulara
+    /// azalarak yayılır (`iters` tur, tur başına 0,85 sönüm), dikişler kaynaklı. `max_out`'tan daha dışarıdaki köşeye
+    /// dokunulmaz (orada başka bir hata var). Dönen: itilen köşe sayısı.
+    pub fn pull_inside(&self, positions: &mut [[f32; 3]], indices: &[u32], margin: f64, max_out: f64, iters: usize) -> usize {
+        let mut ids = std::collections::HashMap::new();
+        let canon: Vec<usize> = positions
+            .iter()
+            .map(|p| {
+                let n = ids.len();
+                *ids.entry(p.map(f32::to_bits)).or_insert(n)
+            })
+            .collect();
+        let n = ids.len();
+        let mut rep = vec![usize::MAX; n];
+        for (v, c) in canon.iter().enumerate() {
+            if rep[*c] == usize::MAX {
+                rep[*c] = v;
+            }
+        }
+        let mut need: Vec<Option<V3>> = vec![None; n];
+        for c in 0..n {
+            let p = positions[rep[c]].map(f64::from);
+            let (d, dir) = self.depth_inward(p);
+            if d < margin && d > -max_out {
+                need[c] = Some(mul(dir, margin - d));
+            }
+        }
+        let pushed = need.iter().filter(|x| x.is_some()).count();
+        if pushed == 0 {
+            return 0;
+        }
+        let mut nb: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for t in indices.as_chunks::<3>().0 {
+            let c = t.map(|i| canon[i as usize]);
+            for (a, b) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
+                if a != b && !nb[a].contains(&b) {
+                    nb[a].push(b);
+                    nb[b].push(a);
+                }
+            }
+        }
+        let mut disp: Vec<V3> = need.iter().map(|x| x.unwrap_or([0.0; 3])).collect();
+        for _ in 0..iters {
+            let next: Vec<V3> = (0..n)
+                .map(|c| {
+                    if let Some(r) = need[c] {
+                        return r;
+                    }
+                    if nb[c].is_empty() {
+                        return disp[c];
+                    }
+                    let mut acc = disp[c];
+                    for &o in &nb[c] {
+                        acc = add(acc, disp[o]);
+                    }
+                    mul(acc, 0.85 / (nb[c].len() + 1) as f64)
+                })
+                .collect();
+            disp = next;
+        }
+        for (v, p) in positions.iter_mut().enumerate() {
+            let d = disp[canon[v]];
+            *p = [0, 1, 2].map(|i| (p[i] as f64 + d[i]) as f32);
+        }
+        pushed
+    }
+
     /// Dışarıda kalan nokta oranı.
     pub fn outside(&self, pts: &[V3]) -> f64 {
         pts.iter().filter(|p| self.depth(**p) < 0.0).count() as f64 / pts.len().max(1) as f64
@@ -615,6 +694,44 @@ pub fn fill_outside(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Deri içine çekme: 10 cm yarıçaplı küre "deri", merkezi kürenin kenarında küçük bir küre "kas" (yarısı
+    /// dışarıda). Çekmeden sonra bütün köşeler deri içinde; kasın dışarıda olmayan karşı ucu az kıpırdar.
+    #[test]
+    fn pull_inside_skin() {
+        let sphere = |c: V3, r: f64, n: usize| -> ObjPart {
+            let mut part = ObjPart::default();
+            for i in 0..=n {
+                for j in 0..n {
+                    let th = std::f64::consts::PI * i as f64 / n as f64;
+                    let ph = std::f64::consts::TAU * j as f64 / n as f64;
+                    let p = [c[0] + r * th.sin() * ph.cos(), c[1] + r * th.cos(), c[2] + r * th.sin() * ph.sin()];
+                    part.positions.push(p.map(|x| x as f32));
+                }
+            }
+            for i in 0..n {
+                for j in 0..n {
+                    let a = (i * n + j) as u32;
+                    let b = (i * n + (j + 1) % n) as u32;
+                    let (c2, d) = (a + n as u32, b + n as u32);
+                    part.indices.extend([a, c2, b, b, c2, d]);
+                }
+            }
+            part
+        };
+        let skin = sphere([0.0; 3], 0.1, 120);
+        let field = SkinField::new(&skin);
+        let mut m = sphere([0.1, 0.0, 0.0], 0.02, 20);
+        let before = m.positions.iter().filter(|p| field.depth(p.map(f64::from)) < 0.0).count();
+        assert!(before > 50, "{before}");
+        let far = m.positions.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+        let k = field.pull_inside(&mut m.positions, &m.indices, 0.001, 0.05, 15);
+        assert!(k > 0 && k <= before, "{k} {before}");
+        let out = m.positions.iter().filter(|p| field.depth(p.map(f64::from)) < -0.0005).count();
+        assert_eq!(out, 0);
+        let far_after = m.positions.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+        assert!((far - far_after).abs() < 0.015, "{far} {far_after}");
+    }
 
     #[test]
     fn rotation_between_vectors() {
