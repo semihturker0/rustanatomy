@@ -104,7 +104,7 @@ pub(crate) fn rot_between(a: V3, b: V3) -> [[f64; 3]; 3] {
 }
 
 /// Birim eksen etrafında açı kadar dönme.
-fn rot_axis(k: V3, ang: f64) -> [[f64; 3]; 3] {
+pub(crate) fn rot_axis(k: V3, ang: f64) -> [[f64; 3]; 3] {
     let (s, c) = ang.sin_cos();
     let t = 1.0 - c;
     let [x, y, z] = k;

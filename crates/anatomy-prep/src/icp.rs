@@ -17,11 +17,11 @@ fn sub(a: V3, b: V3) -> V3 {
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn dist2(a: V3, b: V3) -> f64 {
+pub(crate) fn dist2(a: V3, b: V3) -> f64 {
     let d = sub(a, b);
     dot(d, d)
 }
-fn centroid(p: &[V3]) -> V3 {
+pub(crate) fn centroid(p: &[V3]) -> V3 {
     let n = p.len() as f64;
     let mut c = [0.0; 3];
     for x in p {

@@ -358,16 +358,18 @@ pub fn fit_anchors<'a>(
         let mut r = r;
         if a.parent.is_some() {
             // Ölçek kapısı: serbest ölçek kemiği küçültüp kadın kemiğinin bir parçasına sokabilir (tek yönlü rms bunu
-            // ödüllendirir). Gövdenin ölçeğinden fazla saparsa ölçek sınıra sabitlenip yeniden oturtulur.
+            // ödüllendirir). Gövdenin ölçeğinden fazla saparsa ölçek aralıkta taranır: her değerde ölçek sabit
+            // oturtulur, iki yönlü uzaklığı en küçük olan seçilir (sınıra sabitlemek kemiği şaft boyunca
+            // kaydırıyordu: sağ ulna, 14 Ara 2026).
             let s_ref = out[0].0.scale;
             let (lo, hi) = (s_ref * (1.0 - SCALE_GATE), s_ref * (1.0 + SCALE_GATE));
             let s = r.transform.scale;
             if !(lo..=hi).contains(&s) {
-                let c = s.clamp(lo, hi);
                 let free_c = centroid(&src.iter().map(|q| r.transform.apply(*q)).collect::<Vec<_>>());
                 let cf = centroid(&dst);
                 let mut best: Option<(f64, IcpResult)> = None;
-                for target in [cf, free_c] {
+                for (k, target) in (0..SCALE_STEPS).flat_map(|k| [(k, cf), (k, free_c)]) {
+                    let c = lo + (hi - lo) * k as f64 / (SCALE_STEPS - 1) as f64;
                     let mut init = Similarity {
                         scale: c,
                         ..r.transform
@@ -380,8 +382,8 @@ pub fn fit_anchors<'a>(
                         best = Some((m2f + f2m, fixed));
                     }
                 }
-                let (_, fixed) = best.expect("iki başlangıç");
-                gated.push(format!("{} {:.2}->{:.2}", a.name, s / s_ref, c / s_ref));
+                let (_, fixed) = best.expect("en az bir deneme");
+                gated.push(format!("{} {:.2}->{:.2}", a.name, s / s_ref, fixed.transform.scale / s_ref));
                 r = fixed;
             }
         }
@@ -395,7 +397,7 @@ pub fn fit_anchors<'a>(
     }
     scales.sort_by(f64::total_cmp);
     println!(
-        "uyarlama: ölçek kapısı (gövdeye göre ±{:.0}%): {} kemik sabitlendi{}; ölçek oranı min {:.2} ortanca {:.2} maks {:.2}",
+        "uyarlama: ölçek kapısı (gövdeye göre ±{:.0}%, {SCALE_STEPS} değer taranır): {} kemik yeniden oturtuldu{}; ölçek oranı min {:.2} ortanca {:.2} maks {:.2}",
         SCALE_GATE * 100.0,
         gated.len(),
         if gated.is_empty() { String::new() } else { format!(": {}", gated.join(", ")) },
@@ -433,9 +435,11 @@ pub fn fit_anchors<'a>(
 
 /// Çapa ölçeğinin gövde ölçeğinden en fazla bağıl sapması.
 pub const SCALE_GATE: f64 = 0.15;
+/// Kapıya takılan çapada taranan ölçek sayısı (aralığın iki ucu dahil, eşit aralıklı).
+const SCALE_STEPS: usize = 7;
 
 /// Ölçeği `init.scale`'de sabit tutan ICP: kaynak önceden ölçeklenir, ölçeksiz oturtulur, sonra birleştirilir.
-fn icp_fixed_scale(src: &[V3], dst: Vec<V3>, o: IcpOptions, init: Similarity) -> IcpResult {
+pub(crate) fn icp_fixed_scale(src: &[V3], dst: Vec<V3>, o: IcpOptions, init: Similarity) -> IcpResult {
     let pre = Similarity {
         scale: init.scale,
         ..Similarity::IDENTITY
@@ -455,7 +459,7 @@ fn icp_fixed_scale(src: &[V3], dst: Vec<V3>, o: IcpOptions, init: Similarity) ->
 }
 
 /// İki yönlü ortalama uzaklık (metre): (taşınmış erkek -> kadın, kadın -> taşınmış erkek). 5 cm'de kırpılır.
-fn two_way(src: &[V3], dst: &[V3], t: &Similarity) -> (f64, f64) {
+pub(crate) fn two_way(src: &[V3], dst: &[V3], t: &Similarity) -> (f64, f64) {
     const CAP: f64 = 0.05;
     let mean = |from: &[V3], to: &[V3]| {
         let grid = Grid::new(to.to_vec(), 0.008);

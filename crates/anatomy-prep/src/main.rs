@@ -2329,6 +2329,161 @@ mod tests {
         println!("yazıldı: {}", out.display());
     }
 
+    /// Sağ ulna ve radius oturtma teşhisi (döküm dosyasından, hat çalıştırmadan). Oturtulmuş dönüşüm, özgün
+    /// erkek kemiği (`ORIGBONE:`) ile oturtulmuşun (`FITBONE:`) köşe eşlemesinden geri çıkarılır. Ulna: ölçek
+    /// taraması (her ölçekte iki başlangıç; iki yönlü uzaklık, rms, uçların eksen boyunca kayması). Radius ve
+    /// ulna: humerusa göre kendi ekseni etrafındaki dönme (burulma) ve o eksende ±90° döndürünce iki yönlü
+    /// uzaklık. `DUMP=<dosya> cargo test --release -p anatomy-prep -- --ignored arm_fit_diag --nocapture`.
+    #[test]
+    #[ignore]
+    fn arm_fit_diag() {
+        use icp::{Similarity, V3};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dump = cache::read_parts(Path::new(&std::env::var("DUMP").expect("DUMP"))).unwrap();
+        let fem = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let pts = |set: &[cache::CachedPart], k: &str| -> Vec<V3> {
+            let p = set.iter().find(|p| p.key == k).unwrap_or_else(|| panic!("yok: {k}"));
+            p.positions.iter().map(|q| q.map(f64::from)).collect()
+        };
+        let fitted = |fma: &str, anchor: &str| -> (Vec<V3>, Similarity) {
+            let (o, f) = (pts(&dump, &format!("ORIGBONE:{fma}")), pts(&dump, &format!("FITBONE:{anchor}")));
+            assert_eq!(o.len(), f.len(), "{anchor}: köşe sayısı tutmuyor");
+            let t = icp::horn(&o, &f, true);
+            let err = o.iter().zip(&f).map(|(a, b)| icp::dist2(t.apply(*a), *b).sqrt()).fold(0.0, f64::max);
+            assert!(err < 1e-4, "{anchor}: dönüşüm geri çıkmadı ({err})");
+            (o, t)
+        };
+        let sub = |v: &[V3], n: usize| -> Vec<V3> { v.iter().step_by((v.len() / n).max(1)).copied().collect() };
+        let rot_of = |r: [[f64; 3]; 3], v: V3| -> V3 { [0, 1, 2].map(|i| (0..3).map(|j| r[i][j] * v[j]).sum()) };
+        // Humerusun FMA'sı: oturtulmuşla köşe sayısı ve eşlemesi tutan özgün kemik.
+        let hum_fma = {
+            let f = pts(&dump, "FITBONE:right humerus");
+            dump.iter()
+                .filter_map(|p| p.key.strip_prefix("ORIGBONE:"))
+                .find(|k| {
+                    let o = pts(&dump, &format!("ORIGBONE:{k}"));
+                    o.len() == f.len() && {
+                        let t = icp::horn(&o, &f, true);
+                        o.iter().zip(&f).all(|(a, b)| icp::dist2(t.apply(*a), *b) < 1e-8)
+                    }
+                })
+                .expect("humerus bulunamadı")
+                .to_owned()
+        };
+        let (_, hum_t) = fitted(&hum_fma, "right humerus");
+        let opts = icp::IcpOptions { iterations: 150, trim: 0.2, with_scale: false, max_dist: 0.08, cell: 0.004 };
+        for (fma, anchor, bh, fill) in [
+            ("FMA23467", "right ulna", "BH:ULNA_RIGHT", "MALE:ulna_outside_ct_RIGHT"),
+            ("FMA23464", "right radius", "BH:RADIUS_RIGHT", "MALE:radius_outside_ct_RIGHT"),
+        ] {
+            let (male, t) = fitted(fma, anchor);
+            let src = sub(&male, 6000);
+            let mut dst = pts(&fem, bh);
+            dst.extend(pts(&fem, fill));
+            let dst = sub(&dst, 40000);
+            // Kadın ekseni (proksimal -> distal: humerusa uzak uç distal).
+            let (cf, af) = arm::pca(&dst);
+            let hc = icp::centroid(&pts(&dump, "FITBONE:right humerus"));
+            let mut ax = af[0];
+            if (0..3).map(|i| ax[i] * (hc[i] - cf[i])).sum::<f64>() > 0.0 {
+                ax = ax.map(|x| -x);
+            }
+            let span = |v: &[V3]| {
+                v.iter()
+                    .map(|p| (0..3).map(|i| (p[i] - cf[i]) * ax[i]).sum::<f64>())
+                    .fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)))
+            };
+            let (f0, f1) = span(&dst);
+            let ends = |tr: &Similarity| {
+                let moved: Vec<V3> = male.iter().map(|p| tr.apply(*p)).collect();
+                let (m0, m1) = span(&moved);
+                ((m0 - f0) * 1000.0, (m1 - f1) * 1000.0)
+            };
+            let line = |tag: &str, tr: &Similarity| {
+                let (m2f, f2m) = adapt::two_way(&src, &dst, tr);
+                let (p, d) = ends(tr);
+                println!(
+                    "  {tag}: ölçek {:.3}, erkek->kadın {:.1} mm, kadın->erkek {:.1} mm, toplam {:.1}; proksimal uç kayması {p:+.0} mm, distal {d:+.0} mm (+: distale doğru)",
+                    tr.scale,
+                    m2f * 1000.0,
+                    f2m * 1000.0,
+                    (m2f + f2m) * 1000.0
+                );
+            };
+            println!("{anchor}: kadın (+dolgu) boy {:.0} mm", (f1 - f0) * 1000.0);
+            // Ters dönme denetimi: erkek kemiğin özgün humerusa yakın ucu (proksimal), taşındıktan sonra kadının
+            // ekseninde hangi tarafta? (0 = kadının proksimal ucu, 1 = distal ucu)
+            {
+                let hum_male = icp::centroid(&pts(&dump, &format!("ORIGBONE:{hum_fma}")));
+                let (cmo, amo) = arm::pca(&male);
+                let mut a = amo[0];
+                if (0..3).map(|i| a[i] * (hum_male[i] - cmo[i])).sum::<f64>() < 0.0 {
+                    a = a.map(|x| -x);
+                }
+                let proj: Vec<f64> = male.iter().map(|p| (0..3).map(|i| (p[i] - cmo[i]) * a[i]).sum()).collect();
+                let top = proj.iter().cloned().fold(f64::MIN, f64::max);
+                let prox: Vec<V3> = male.iter().zip(&proj).filter(|(_, t)| **t > top - 0.03).map(|(p, _)| t.apply(*p)).collect();
+                let c = icp::centroid(&prox);
+                let tt = (0..3).map(|i| (c[i] - cf[i]) * ax[i]).sum::<f64>();
+                println!("  erkeğin proksimal ucu (son 3 cm) kadın ekseninde: {:.2} (0 proksimal, 1 distal)", (tt - f0) / (f1 - f0));
+            }
+            line("şu anki", &t);
+            let free = icp::icp_from(&src, dst.clone(), icp::IcpOptions { with_scale: true, ..opts }, t);
+            line("serbest ölçek, şu andan", &free.transform);
+            // Ölçek taraması: şu anki ölçeğin 0,85-1,35 katı (gövde ölçeği bilinmiyor; kapı aralığını kapsar).
+            for k in 0..11 {
+                let sc = t.scale * (0.85 + 0.05 * k as f64);
+                for (tag, target) in [("kadın merkezi", cf), ("şu anki merkez", icp::centroid(&src.iter().map(|p| t.apply(*p)).collect::<Vec<_>>()))] {
+                    let mut init = Similarity { scale: sc, ..t };
+                    let cm = icp::centroid(&src.iter().map(|p| init.apply(*p)).collect::<Vec<_>>());
+                    init.trans = [0, 1, 2].map(|i| init.trans[i] + target[i] - cm[i]);
+                    let r = adapt::icp_fixed_scale(&src, dst.clone(), opts, init);
+                    line(&format!("ölçek x{:.2}, {tag}", 0.85 + 0.05 * k as f64), &r.transform);
+                }
+            }
+            // Burulma: humerusa göre göreli dönmenin erkek kemik ekseni etrafındaki bileşeni.
+            let (_, am) = arm::pca(&male);
+            let a = am[0];
+            let rel = {
+                let (h, b) = (hum_t.rot, t.rot);
+                let ht = [0, 1, 2].map(|i| [h[0][i], h[1][i], h[2][i]]);
+                let mut m = [[0.0; 3]; 3];
+                for i in 0..3 {
+                    for j in 0..3 {
+                        m[i][j] = (0..3).map(|k| ht[i][k] * b[k][j]).sum();
+                    }
+                }
+                m
+            };
+            let ra = rot_of(rel, a);
+            let swing = arm::rot_between(a, ra);
+            let st = [0, 1, 2].map(|i| [swing[0][i], swing[1][i], swing[2][i]]);
+            let twist = {
+                let mut m = [[0.0; 3]; 3];
+                for i in 0..3 {
+                    for j in 0..3 {
+                        m[i][j] = (0..3).map(|k| st[i][k] * rel[k][j]).sum();
+                    }
+                }
+                m
+            };
+            let tw = Similarity { scale: 1.0, rot: twist, trans: [0.0; 3] }.angle_deg();
+            let sw = Similarity { scale: 1.0, rot: swing, trans: [0.0; 3] }.angle_deg();
+            println!("  humerusa göre: eksen sapması {sw:.0}°, kendi ekseni etrafında burulma {tw:.0}°");
+            // Kendi ekseni etrafında döndür: iki yönlü uzaklık (0° = şu anki).
+            let moved: Vec<V3> = male.iter().map(|p| t.apply(*p)).collect();
+            let (cm, amv) = arm::pca(&moved);
+            let mut row = Vec::new();
+            for deg in (-90..=90).step_by(30) {
+                let r = arm::about(cm, arm::rot_axis(amv[0], (deg as f64).to_radians()));
+                let tr = r.compose(&t);
+                let (m2f, f2m) = adapt::two_way(&src, &dst, &tr);
+                row.push(format!("{deg:+}° {:.1}", (m2f + f2m) * 1000.0));
+            }
+            println!("  kendi ekseninde döndürünce iki yönlü toplam (mm): {}", row.join(", "));
+        }
+    }
+
     /// Kol uzun kemiklerinin BT görüş alanıyla kesilişi: BoneHub ham ağından (kadının BT segmentasyonu) boy,
     /// görüş alanı sınırına değen köşe oranı ve sağ ulnanın 10 mm'lik eksenel dilim profili; aynı dilimlerde
     /// BT'nin kendisinde kemik vokseli sayısı (ağ merkezinin 25 mm çevresi). `cargo test --release -p
