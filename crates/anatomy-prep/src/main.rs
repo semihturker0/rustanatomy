@@ -2329,6 +2329,104 @@ mod tests {
         println!("yazıldı: {}", out.display());
     }
 
+    /// Kol uzun kemiklerinin BT görüş alanıyla kesilişi: BoneHub ham ağından (kadının BT segmentasyonu) boy,
+    /// görüş alanı sınırına değen köşe oranı ve sağ ulnanın 10 mm'lik eksenel dilim profili; aynı dilimlerde
+    /// BT'nin kendisinde kemik vokseli sayısı (ağ merkezinin 25 mm çevresi). `cargo test --release -p
+    /// anatomy-prep -- --ignored arm_fov_audit --nocapture`.
+    #[test]
+    #[ignore]
+    fn arm_fov_audit() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/raw");
+        let bones = bonehub::read_dir(&root.join("bonehub-female")).unwrap();
+        let [cx, cy] = bonehub::FOV_CENTER_MM;
+        let rad = |p: [f64; 3]| (p[0] - cx).hypot(p[1] - cy);
+        let lps = |b: &bonehub::Bone| -> Vec<[f64; 3]> {
+            b.part
+                .positions
+                .iter()
+                .map(|p| ct::raw_to_lps_mm(p.map(f64::from)))
+                .collect()
+        };
+        for side in ["LEFT", "RIGHT"] {
+            for bone in ["HUMERUS", "RADIUS", "ULNA"] {
+                let name = format!("{bone}_{side}");
+                let b = bones.iter().find(|b| b.is(&name)).unwrap();
+                let pts = lps(b);
+                let (c, ax) = arm::pca(&pts);
+                let t: Vec<f64> = pts.iter().map(|p| (0..3).map(|i| (p[i] - c[i]) * ax[0][i]).sum()).collect();
+                let len = t.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
+                    - t.iter().cloned().fold(f64::INFINITY, f64::min);
+                let edge: Vec<&[f64; 3]> =
+                    pts.iter().filter(|p| rad(**p) > bonehub::FOV_RADIUS_MM - 2.0).collect();
+                let z = |v: &mut dyn Iterator<Item = f64>| {
+                    v.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)))
+                };
+                let (z0, z1) = z(&mut pts.iter().map(|p| p[2]));
+                let (e0, e1) = z(&mut edge.iter().map(|p| p[2]));
+                println!(
+                    "{name}: boy {len:.0} mm, z {z0:.0}..{z1:.0} mm, sınıra 2 mm'den yakın köşe {:.1}% (z {e0:.0}..{e1:.0}), eksen eğimi {:.0}° (z'ye göre)",
+                    100.0 * edge.len() as f64 / pts.len() as f64,
+                    ax[0][2].abs().acos().to_degrees()
+                );
+            }
+        }
+        // Sağ ulna dilim profili + BT.
+        let b = bones.iter().find(|b| b.is("ULNA_RIGHT")).unwrap();
+        let pts = lps(b);
+        let (z0, z1) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, c), p| (a.min(p[2]), c.max(p[2])));
+        let ct_path = root.join(FEMALE_CT);
+        // Dilim aralığı: ulnanın 80 mm altından üstüne kadar (BT'nin dışına taşarsa kırpılır).
+        let mut z = (z1 / 10.0).floor() * 10.0;
+        println!("sağ ulna dilimleri (z mm: ağ kesit köşesi, merkez xy, merkezin FOV merkezine uzaklığı, en dış köşe; BT kemik vokseli 25 mm içinde / bunların FOV sınırına 3 mm'den yakın olanı):");
+        let mut last_c: Option<[f64; 2]> = None;
+        while z > z0 - 80.0 {
+            let sec: Vec<&[f64; 3]> = pts.iter().filter(|p| (p[2] - z).abs() < 1.5).collect();
+            let c = if sec.is_empty() {
+                last_c
+            } else {
+                let n = sec.len() as f64;
+                Some([sec.iter().map(|p| p[0]).sum::<f64>() / n, sec.iter().map(|p| p[1]).sum::<f64>() / n])
+            };
+            last_c = c;
+            let Some(c) = c else {
+                z -= 10.0;
+                continue;
+            };
+            let outer = sec.iter().map(|p| rad(**p)).fold(0.0, f64::max);
+            let mut ct_line = String::from("BT yok");
+            if let Ok(slab) = ct::read_slab(&ct_path, 0, 1) {
+                let k = (z / slab.spacing[2]).round();
+                if k >= 0.0 {
+                    if let Ok(s) = ct::read_slab(&ct_path, k as usize, k as usize + 1) {
+                        let (mut n, mut at_edge) = (0, 0);
+                        for j in 0..s.ny {
+                            for i in 0..s.nx {
+                                let (x, y) = (i as f64 * s.spacing[0], j as f64 * s.spacing[1]);
+                                if (x - c[0]).hypot(y - c[1]) > 25.0 || s.at(i, j, k as usize) < ct::HYOID_THRESHOLD {
+                                    continue;
+                                }
+                                n += 1;
+                                if rad([x, y, 0.0]) > bonehub::FOV_RADIUS_MM - 3.0 {
+                                    at_edge += 1;
+                                }
+                            }
+                        }
+                        ct_line = format!("BT {n} / {at_edge}");
+                    }
+                }
+            }
+            println!(
+                "  z {z:.0}: {} köşe, merkez ({:.0}, {:.0}), uzaklık {:.0}, en dış {:.0} mm; {ct_line}",
+                sec.len(),
+                c[0],
+                c[1],
+                (c[0] - cx).hypot(c[1] - cy),
+                outer
+            );
+            z -= 10.0;
+        }
+    }
+
     /// Kemik oturtma teşhisi (13 Ara 2026): sağ kolda kadının kemikleri (BoneHub, beyaz) ile erkeğin oturtulmuş
     /// kemikleri (çapa dönüşümüyle taşınmış, kırmızı) üst üste; ön kol tabanında önden, yandan, uçtan ve ön kol
     /// ortasından kesit (kesitte yalnız kadın: beyaz, yalnız erkek: kırmızı, ikisi: sarı). Boylar ve iki yönlü yüzey
