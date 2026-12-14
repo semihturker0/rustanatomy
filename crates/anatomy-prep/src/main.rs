@@ -2329,6 +2329,145 @@ mod tests {
         println!("yazıldı: {}", out.display());
     }
 
+    /// Kol kemiklerinin kendi ekseni etrafındaki dönmesi (iki kol, humerus/radius/ulna; döküm dosyasından):
+    /// (a) oturtulmuş erkek kemiği kendi ekseninde -150..+180° döndürülünce iki yönlü uzaklık (kadın + görüş
+    /// alanı dışı dolgu); (b) iki ucun en geniş yönünün (ekseni dik düzlemde; humerusun distal ucunda
+    /// epikondiller arası) kadınla erkek arasındaki açısı (0-90°; işaretli: eksen etrafında). Gövdeden uzak uç
+    /// distal. `DUMP=<dosya> cargo test --release -p anatomy-prep -- --ignored arm_roll_diag --nocapture`.
+    #[test]
+    #[ignore]
+    fn arm_roll_diag() {
+        use icp::{Similarity, V3};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dump = cache::read_parts(Path::new(&std::env::var("DUMP").expect("DUMP"))).unwrap();
+        let fem = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let pts = |set: &[cache::CachedPart], k: &str| -> Option<Vec<V3>> {
+            set.iter().find(|p| p.key == k).map(|p| p.positions.iter().map(|q| q.map(f64::from)).collect())
+        };
+        let dotv = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
+        let subv = |a: V3, b: V3| [0, 1, 2].map(|i| a[i] - b[i]);
+        let cross = |a: V3, b: V3| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        // Özgün erkek kemiği: oturtulmuşla köşe eşlemesi tutan `ORIGBONE:`.
+        let original = |anchor: &str| -> (Vec<V3>, Similarity) {
+            let f = pts(&dump, &format!("FITBONE:{anchor}")).unwrap();
+            for p in dump.iter().filter(|p| p.key.starts_with("ORIGBONE:")) {
+                if p.positions.len() != f.len() {
+                    continue;
+                }
+                let o: Vec<V3> = p.positions.iter().map(|q| q.map(f64::from)).collect();
+                let t = icp::horn(&o, &f, true);
+                if o.iter().zip(&f).all(|(a, b)| icp::dist2(t.apply(*a), *b) < 1e-8) {
+                    return (o, t);
+                }
+            }
+            panic!("özgün kemik yok: {anchor}");
+        };
+        let trunk = icp::centroid(&pts(&dump, "FITBONE:gövde").unwrap());
+        let sub = |v: &[V3], n: usize| -> Vec<V3> { v.iter().step_by((v.len() / n).max(1)).copied().collect() };
+        // Bir ucun en geniş yönü: eksene dik düzlemde, uçtaki %15'lik dilimin ana yönü.
+        let wide = |v: &[V3], c: V3, ax: V3, distal: bool| -> V3 {
+            let t: Vec<f64> = v.iter().map(|p| dotv(subv(*p, c), ax)).collect();
+            let (lo, hi) = t.iter().fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+            let cut = if distal { hi - 0.15 * (hi - lo) } else { lo + 0.15 * (hi - lo) };
+            let slab: Vec<V3> = v
+                .iter()
+                .zip(&t)
+                .filter(|(_, x)| if distal { **x >= cut } else { **x <= cut })
+                .map(|(p, x)| subv(*p, [0, 1, 2].map(|i| c[i] + ax[i] * x)))
+                .collect();
+            arm::pca(&slab).1[0]
+        };
+        for side in ["right", "left"] {
+            let up = side.to_uppercase();
+            for (bone, fill) in [("humerus", "DONOR"), ("radius", "MALE"), ("ulna", "MALE")] {
+                let anchor = format!("{side} {bone}");
+                let (male, t) = original(&anchor);
+                let mut dst = pts(&fem, &format!("BH:{}_{up}", bone.to_uppercase())).unwrap();
+                if let Some(f) = pts(&fem, &format!("{fill}:{bone}_outside_ct_{up}")) {
+                    dst.extend(f);
+                }
+                let dst = sub(&dst, 40000);
+                let src = sub(&male, 6000);
+                let moved: Vec<V3> = male.iter().map(|p| t.apply(*p)).collect();
+                let (cf, af) = arm::pca(&dst);
+                let mut ax = af[0];
+                if dotv(ax, subv(cf, trunk)) < 0.0 {
+                    ax = ax.map(|x| -x); // proksimal -> distal
+                }
+                let (cm, amv) = arm::pca(&moved);
+                let mut axm = amv[0];
+                if dotv(axm, ax) < 0.0 {
+                    axm = axm.map(|x| -x);
+                }
+                // (a) dönme taraması.
+                let mut row = Vec::new();
+                let mut best = (f64::MAX, 0);
+                for deg in (-150..=180).step_by(30) {
+                    let r = arm::about(cm, arm::rot_axis(axm, (deg as f64).to_radians()));
+                    let (m2f, f2m) = adapt::two_way(&src, &dst, &r.compose(&t));
+                    let tot = (m2f + f2m) * 1000.0;
+                    if tot < best.0 {
+                        best = (tot, deg);
+                    }
+                    row.push(format!("{deg:+}° {tot:.1}"));
+                }
+                // (b) uçların en geniş yönleri.
+                let ang = |distal: bool| {
+                    let wf = wide(&dst, cf, ax, distal);
+                    let wm = wide(&moved, cm, axm, distal);
+                    let c = dotv(wf, wm).abs().clamp(0.0, 1.0).acos().to_degrees();
+                    // İşaret: erkeğin yönünden kadınınkine eksen etrafında (ikisi aynı yarıya çevrilmiş).
+                    let wm = if dotv(wf, wm) < 0.0 { wm.map(|x| -x) } else { wm };
+                    if dotv(cross(wm, wf), ax) < 0.0 { -c } else { c }
+                };
+                // Humerusa göre göreli dönmenin ekseni (erkek çerçevesinde): dirsek menteşesine (erkek humerusunun
+                // epikondiller arası yönü) mi, humerusun / kemiğin uzun eksenine mi yakın?
+                if bone != "humerus" {
+                    let (hm, ht) = original(&format!("{side} humerus"));
+                    let (h, b) = (ht.rot, t.rot);
+                    let mut rel = [[0.0; 3]; 3];
+                    for i in 0..3 {
+                        for j in 0..3 {
+                            rel[i][j] = (0..3).map(|k| h[k][i] * b[k][j]).sum();
+                        }
+                    }
+                    let angle = Similarity { scale: 1.0, rot: rel, trans: [0.0; 3] }.angle_deg();
+                    let raxis = {
+                        let v = [rel[2][1] - rel[1][2], rel[0][2] - rel[2][0], rel[1][0] - rel[0][1]];
+                        let n = dotv(v, v).sqrt();
+                        v.map(|x| x / n)
+                    };
+                    let mtrunk = icp::centroid(&male.iter().map(|p| t.apply(*p)).collect::<Vec<_>>());
+                    let _ = mtrunk;
+                    let (chm, ahm) = arm::pca(&hm);
+                    let (_, abm) = arm::pca(&male);
+                    let hinge = wide(&hm, chm, ahm[0], true).map(|x| x);
+                    // Distal uç: erkek humerusunda ön kola yakın uç.
+                    let hinge = {
+                        let cb = icp::centroid(&male);
+                        let d = if dotv(ahm[0], subv(cb, chm)) > 0.0 { true } else { false };
+                        if d { hinge } else { wide(&hm, chm, ahm[0], false) }
+                    };
+                    let a = |v: V3| dotv(raxis, v).abs().clamp(0.0, 1.0).acos().to_degrees();
+                    println!(
+                        "    humerusa göre dönme {angle:.0}°; ekseni ile açı: dirsek menteşesi {:.0}°, humerus uzun ekseni {:.0}°, kendi uzun ekseni {:.0}°",
+                        a(hinge),
+                        a(ahm[0]),
+                        a(abm[0])
+                    );
+                }
+                println!(
+                    "{anchor}: en iyi dönme {:+}° (toplam {:.1} mm); en geniş yön farkı proksimal {:+.0}°, distal {:+.0}°\n    {}",
+                    best.1,
+                    best.0,
+                    ang(false),
+                    ang(true),
+                    row.join(", ")
+                );
+            }
+        }
+    }
+
     /// Sağ ulna ve radius oturtma teşhisi (döküm dosyasından, hat çalıştırmadan). Oturtulmuş dönüşüm, özgün
     /// erkek kemiği (`ORIGBONE:`) ile oturtulmuşun (`FITBONE:`) köşe eşlemesinden geri çıkarılır. Ulna: ölçek
     /// taraması (her ölçekte iki başlangıç; iki yönlü uzaklık, rms, uçların eksen boyunca kayması). Radius ve
