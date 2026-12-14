@@ -2248,6 +2248,137 @@ mod tests {
         }
     }
 
+    /// Kuşak dönmesinden sonra kolun neden bozulduğu (15 Ara 2026). Önceki önbellek (`female-parts-oncesi.bin`) ile
+    /// yenisi arasında aynı kemiğin köşeleri birebir eşleşir: kemik başına değişim (Horn) ve eklemdeki göreli değişim
+    /// (kuşak->humerus, humerus->ulna, ulna->el). Segment başına deri dışı oranı önce/sonra (dolgular ayrı). Dolgunun
+    /// taştığı yön. Yeni yerleşimde kol (humerus, ön kol, dolgular, el) humerus ekseni etrafında taranır: dolgular
+    /// görülse hangi açı seçilirdi? `cargo test --release -p anatomy-prep -- --ignored arm_change_diag --nocapture`.
+    #[test]
+    #[ignore]
+    fn arm_change_diag() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let w = root.join("data/raw/nlm-vhf/derived/muscle-split-work");
+        let new = cache::read_parts(&root.join("assets/debug").join(cache::PARTS)).unwrap();
+        let old = cache::read_parts(&w.join("female-parts-oncesi.bin")).unwrap();
+        let skin = new.iter().find(|p| p.key == "HRA:VH_F_skin").unwrap();
+        let field = arm::SkinField::new(&ObjPart {
+            positions: skin.positions.clone(),
+            indices: skin.indices.clone(),
+            ..Default::default()
+        });
+        let get = |ps: &[cache::CachedPart], k: &str| -> Vec<[f64; 3]> {
+            ps.iter()
+                .find(|p| p.key == k)
+                .map(|p| p.positions.iter().map(|q| q.map(f64::from)).collect())
+                .unwrap_or_default()
+        };
+        let sub = |ps: Vec<[f64; 3]>| -> Vec<[f64; 3]> {
+            let s = (ps.len() / 3000).max(1);
+            ps.into_iter().step_by(s).collect()
+        };
+        let out = |pts: &[[f64; 3]]| {
+            pts.iter().filter(|q| field.depth(**q) < -0.002).count() as f64 / pts.len().max(1) as f64 * 100.0
+        };
+        const HAND: [&str; 10] = [
+            "METACARPAL", "PHALANGE_HAND", "CAPITATE", "LUNATE", "SCAPHOID", "TRAPEZIUM", "TRAPEZOID", "HAMATE",
+            "PISIFORM", "TRIQUETRUM",
+        ];
+        for side in ["LEFT", "RIGHT"] {
+            let lat = if side == "LEFT" { 1.0 } else { -1.0 };
+            let delta = |b: &str| {
+                let k = format!("BH:{b}_{side}");
+                icp::horn(&get(&old, &k), &get(&new, &k), false)
+            };
+            let (dc, dh, du, dm) = (delta("CLAVICLE"), delta("HUMERUS"), delta("ULNA"), delta("METACARPAL_3"));
+            println!(
+                "{side}: kemik değişimi kuşak {:.1}°, humerus {:.1}°, ulna {:.1}°, 3. metakarp {:.1}°; eklemde göreli: \
+                 kuşak->humerus {:.1}°, humerus->ulna {:.1}°, ulna->el {:.1}°",
+                dc.angle_deg(),
+                dh.angle_deg(),
+                du.angle_deg(),
+                dm.angle_deg(),
+                dc.inverse().compose(&dh).angle_deg(),
+                dh.inverse().compose(&du).angle_deg(),
+                du.inverse().compose(&dm).angle_deg()
+            );
+            let seg = |ps: &[cache::CachedPart], keys: &[String]| -> Vec<[f64; 3]> {
+                sub(keys.iter().flat_map(|k| get(ps, k)).collect())
+            };
+            let hand_keys: Vec<String> = new
+                .iter()
+                .filter(|p| {
+                    p.key.ends_with(&format!("_{side}"))
+                        && HAND.iter().any(|h| p.key.starts_with(&format!("BH:{h}")))
+                })
+                .map(|p| p.key.clone())
+                .collect();
+            let groups: Vec<(&str, Vec<String>)> = vec![
+                ("humerus", vec![format!("BH:HUMERUS_{side}")]),
+                ("humerus dolgusu", vec![format!("DONOR:humerus_outside_ct_{side}")]),
+                ("ön kol (BT)", vec![format!("BH:RADIUS_{side}"), format!("BH:ULNA_{side}")]),
+                (
+                    "ön kol dolguları",
+                    vec![format!("MALE:radius_outside_ct_{side}"), format!("MALE:ulna_outside_ct_{side}")],
+                ),
+                ("el", hand_keys.clone()),
+            ];
+            for (name, keys) in &groups {
+                println!(
+                    "  {name}: deri dışı %{:.1} -> %{:.1}",
+                    out(&seg(&old, keys)),
+                    out(&seg(&new, keys))
+                );
+            }
+            // Ulna dolgusunun taştığı yön: humerus eksenine ve menteşeye göre.
+            let fill = sub(get(&new, &format!("MALE:ulna_outside_ct_{side}")));
+            let (mut corr, mut n) = ([0.0f64; 3], 0.0f64);
+            for q in &fill {
+                let (d, inward) = field.depth_inward(*q);
+                if d < -0.002 {
+                    for i in 0..3 {
+                        corr[i] -= inward[i] * (0.002 - d); // dışa doğru taşma
+                    }
+                    n += 1.0;
+                }
+            }
+            let corr = corr.map(|x| x / n.max(1.0) * 1000.0);
+            println!(
+                "  ulna dolgusu dışa taşma ortalaması: yana {:+.1}, yukarı {:+.1}, öne {:+.1} mm",
+                corr[0] * lat,
+                corr[1],
+                corr[2]
+            );
+            // Humerus ekseni etrafında tarama (yeni yerleşim): eksen humerus PCA'sı, pivot humerus başı.
+            let hum = sub([get(&new, &format!("BH:HUMERUS_{side}")), get(&new, &format!("DONOR:humerus_outside_ct_{side}"))].concat());
+            let (c, ax) = arm::pca(&hum);
+            let fc = arm::pca(&seg(&new, &groups[2].1)).0;
+            let mut a = ax[0];
+            if (0..3).map(|i| a[i] * (fc[i] - c[i])).sum::<f64>() < 0.0 {
+                a = a.map(|x| -x);
+            }
+            let lo = hum
+                .iter()
+                .map(|q| (0..3).map(|i| (q[i] - c[i]) * a[i]).sum::<f64>())
+                .fold(f64::INFINITY, f64::min);
+            let pivot = [0, 1, 2].map(|i| c[i] + a[i] * (lo + 0.022));
+            let sets: Vec<Vec<[f64; 3]>> = groups.iter().map(|(_, k)| seg(&new, k)).collect();
+            let mut line = String::new();
+            for deg in (-180..180).step_by(20) {
+                let r = arm::rot_axis(a, (deg as f64).to_radians());
+                let rot = |p: &[f64; 3]| {
+                    let v = [0, 1, 2].map(|i| p[i] - pivot[i]);
+                    [0, 1, 2].map(|i| pivot[i] + (0..3).map(|j| r[i][j] * v[j]).sum::<f64>())
+                };
+                let o: Vec<f64> = sets.iter().map(|s| out(&s.iter().map(rot).collect::<Vec<_>>())).collect();
+                line += &format!(
+                    "\n    {deg:+4}°: humerus {:4.1} dolgu {:4.1} | ön kol {:4.1} dolgular {:4.1} | el {:4.1}",
+                    o[0], o[1], o[2], o[3], o[4]
+                );
+            }
+            println!("  humerus ekseni etrafında tarama (% deri dışı):{line}");
+        }
+    }
+
     /// Binme ölçüsünün denetimi (13 Ara 2026): önbellekteki (`assets/debug`, NLM uydurmasından önceki) bütün kas
     /// ağları için kapalılık (dikişler kaynaklı: sınır ve çoklu kenar sayısı), ağ hacmi ile voksel hacminin oranı
     /// (ışın paritesi açık ağda boşluğu doldurursa oran şişer) ve her kasın öbürleriyle binmesi.

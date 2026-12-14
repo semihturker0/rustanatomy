@@ -414,12 +414,56 @@ pub fn place<'a>(
             .filter(|b| b.region == format!("HAND_{side}"))
             .map(|b| &b.part)
             .collect();
+        // 5a. Omuz kuşağı: BT'de kollar karın üstünde, omuzlar öne alınmış; T2 ile katı gidince akromiyon ve
+        //     clavicula dış ucu deriden 2-3 cm yukarı-öne taşıyordu (15 Ara 2026, `shoulder_skin_dir`). Clavicula
+        //     + scapula + humerus başı sternoklavikular eklem (clavicula iç ucu) etrafında deri içine döner.
+        let girdle = {
+            let lat = if side == "LEFT" { 1.0 } else { -1.0 };
+            let cla: Vec<icp::V3> =
+                sample(&[get("CLAVICLE")?], 3_000).into_iter().map(|q| thorax.apply(q)).collect();
+            let mut by_lat = cla.clone();
+            by_lat.sort_by(|a, b| (a[0] * lat).total_cmp(&(b[0] * lat)));
+            let k = (by_lat.len() / 20).max(1);
+            let sc = by_lat[..k]
+                .iter()
+                .fold([0.0; 3], |s, p| [0, 1, 2].map(|i| s[i] + p[i] / k as f64));
+            let mut pts = cla;
+            pts.extend(sample(&[get("SCAPULA")?], 4_000).into_iter().map(|q| thorax.apply(q)));
+            // Humerus başı: kuşağa en yakın uç (ön koldan uzak), uzunluğun %15'i.
+            let hum: Vec<icp::V3> =
+                sample(&[get("HUMERUS")?], 6_000).into_iter().map(|q| thorax.apply(q)).collect();
+            let fore: Vec<icp::V3> = sample(&[get("ULNA")?], 500).into_iter().map(|q| thorax.apply(q)).collect();
+            let fc = fore.iter().fold([0.0; 3], |s, p| [0, 1, 2].map(|i| s[i] + p[i] / fore.len() as f64));
+            let d = |p: &icp::V3| (0..3).map(|i| (p[i] - fc[i]).powi(2)).sum::<f64>().sqrt();
+            let far = hum.iter().map(d).fold(0.0, f64::max);
+            let near = hum.iter().map(d).fold(f64::INFINITY, f64::min);
+            pts.extend(hum.iter().filter(|p| d(p) > far - 0.15 * (far - near)));
+            let before = field.outside(&pts);
+            let axes = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]];
+            let (r, _, _, ang) = crate::arm::optimize_rotation(&field, &pts, sc, &axes, 30.0, 0.004);
+            let adj = crate::arm::about(sc, r);
+            let after = field.outside(&pts.iter().map(|p| adj.apply(*p)).collect::<Vec<_>>());
+            println!(
+                "bonehub omuz kuşağı {side}: SK eklemi etrafında {:.1}° (dikey {:+.1}°, ön-arka {:+.1}°, yan {:+.1}°), \
+                 deri dışı %{:.1} -> %{:.1}",
+                adj.angle_deg(),
+                ang[0],
+                ang[1],
+                ang[2],
+                before * 100.0,
+                after * 100.0
+            );
+            adj.compose(&thorax)
+        };
+        for n in ["CLAVICLE", "SCAPULA"] {
+            arm_t.insert(format!("{n}_{side}"), girdle);
+        }
         let fit = crate::arm::fit(
             &[get("HUMERUS")?],
             &[get("RADIUS")?, get("ULNA")?],
             &hand,
             skin,
-            thorax,
+            girdle,
             side == "LEFT",
         )?;
         println!("bonehub kol {side}: {}", fit.report);
