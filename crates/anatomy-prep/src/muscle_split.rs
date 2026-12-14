@@ -1349,8 +1349,9 @@ mod tests {
             mask_path.display()
         );
         // Atlas (önbellekli). Gövde: renk dokusu (maskeden bağımsız, önbellek her maskeyle geçerli).
-        // v3: boşaltım etiketleri (VHF kalça/uyluk kasları) da atlasta.
-        let ac = big.join("atlas-v3.bin");
+        // v3: boşaltım etiketleri (VHF kalça/uyluk kasları) da atlasta. v4: uyarlanmış kaslar düzeltilmiş kemik
+        // oturtmasıyla (ölçek kapısı, kol dolguları, uç hizalama; 14 Ara 2026).
+        let ac = big.join("atlas-v4.bin");
         let atlas = read_atlas_cache(&ac).unwrap_or_else(|| {
             let parts =
                 crate::cache::read_parts(&Path::new(DEBUG).join(crate::cache::PARTS)).unwrap();
