@@ -21,6 +21,9 @@ pub struct Anchor {
     pub parent: Option<usize>,
     /// Uzun kemik: ana eksen eşlemesiyle ikinci başlangıç dene.
     pub long: bool,
+    /// BT görüş alanı dışı dolgu parçası (`main.rs`, `*_outside_ct_*`): varsa hedefe eklenir. Yoksa kadının
+    /// kesik kemiğine oturtulan erkek kemiği kayar ya da küçülür (sağ ulna 151 mm, 14 Ara 2026).
+    pub fill: Option<String>,
 }
 
 /// Çapa listesi. `male_fma(name)`: erkek kemik adı -> FMA; `has_female(key)`: kadında var mı.
@@ -49,6 +52,7 @@ pub fn anchors(male_fma: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Anchor>>
         female: trunk_f,
         parent: None,
         long: false,
+        fill: None,
     });
     let push = |out: &mut Vec<Anchor>,
                 name: &str,
@@ -63,6 +67,7 @@ pub fn anchors(male_fma: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Anchor>>
             female,
             parent: Some(parent),
             long,
+            fill: None,
         });
         Ok(out.len() - 1)
     };
@@ -206,7 +211,7 @@ pub fn anchors(male_fma: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Anchor>>
             hu,
             true,
         )?;
-        push(
+        let ul = push(
             &mut out,
             &format!("{side} ulna"),
             vec![format!("{side} ulna")],
@@ -214,6 +219,9 @@ pub fn anchors(male_fma: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Anchor>>
             hu,
             true,
         )?;
+        out[hu].fill = Some(format!("DONOR:humerus_outside_ct_{s}"));
+        out[ra].fill = Some(format!("MALE:radius_outside_ct_{s}"));
+        out[ul].fill = Some(format!("MALE:ulna_outside_ct_{s}"));
         // El: önce bütün el (başlangıç), sonra her kemik.
         let carpals = [
             ("scaphoid", "SCAPHOID"),
@@ -293,13 +301,24 @@ pub fn fit_anchors<'a>(
     let mut out: Vec<(Similarity, IcpResult)> = Vec::with_capacity(anchors.len());
     let mut report = Vec::new();
     let (mut gated, mut far, mut scales) = (Vec::new(), Vec::new(), Vec::new());
+    let fills: Vec<&str> = anchors.iter().filter_map(|a| a.fill.as_deref()).collect();
+    let missing: Vec<&str> = fills.iter().copied().filter(|k| female(k).is_none()).collect();
+    println!(
+        "uyarlama: görüş alanı dışı dolgu {}/{} çapada hedefe eklendi{}",
+        fills.len() - missing.len(),
+        fills.len(),
+        if missing.is_empty() { String::new() } else { format!(" (yok: {})", missing.join(", ")) }
+    );
     for a in anchors {
         let mp: Vec<&ObjPart> = a.male.iter().flat_map(|f| male(f)).collect();
         let fp: Vec<&ObjPart> = a
             .female
             .iter()
             .map(|k| female(k).ok_or_else(|| anyhow::anyhow!("kadında yok: {k} ({})", a.name)))
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .chain(a.fill.as_deref().and_then(female))
+            .collect();
         if mp.is_empty() {
             bail!("erkek parçası yok: {}", a.name);
         }

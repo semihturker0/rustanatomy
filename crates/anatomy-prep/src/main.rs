@@ -2446,14 +2446,27 @@ mod tests {
         ];
         let fb: Vec<&cache::CachedPart> = pairs.iter().map(|(f, _)| &fem[get(&fem, f).expect(f)]).collect();
         let mb: Vec<&cache::CachedPart> = pairs.iter().map(|(_, m)| &dump[get(&dump, m).expect(m)]).collect();
+        // Görüş alanı dışı dolgular (çapa hedefinde de var): ölçüye katılır, ayrı renkle çizilir.
+        let fills: Vec<Option<&cache::CachedPart>> =
+            ["MALE:radius_outside_ct_RIGHT", "MALE:ulna_outside_ct_RIGHT", "DONOR:humerus_outside_ct_RIGHT"]
+                .iter()
+                .map(|k| get(&fem, k).map(|i| &fem[i]))
+                .collect();
         let v3 = |p: &cache::CachedPart| -> Vec<icp::V3> { p.positions.iter().map(|q| q.map(f64::from)).collect() };
-        let length = |p: &cache::CachedPart| {
-            let pts = v3(p);
+        let v3f = |k: usize| -> Vec<icp::V3> {
+            let mut v = v3(fb[k]);
+            if let Some(f) = fills[k] {
+                v.extend(v3(f));
+            }
+            v
+        };
+        let length_pts = |pts: Vec<icp::V3>| {
             let (c, ax) = arm::pca(&pts);
             let proj: Vec<f64> = pts.iter().map(|q| (0..3).map(|i| (q[i] - c[i]) * ax[0][i]).sum()).collect();
             let (lo, hi) = proj.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
             ((hi - lo) * 1000.0, c, ax[0])
         };
+        let length = |p: &cache::CachedPart| length_pts(v3(p));
         let mean_dist = |a: &[icp::V3], b: &[icp::V3]| {
             let g = icp::Grid::new(b.to_vec(), 0.004);
             let step = (a.len() / 3000).max(1);
@@ -2461,15 +2474,17 @@ mod tests {
             d.iter().sum::<f64>() / d.len() as f64
         };
         for (k, (f, m)) in fb.iter().zip(&mb).enumerate() {
-            let (lf, cf, af) = length(f);
+            let _ = f;
+            let (lf, cf, af) = length_pts(v3f(k));
             let (lm, cm, am) = length(m);
             let ang = (0..3).map(|i| af[i] * am[i]).sum::<f64>().abs().clamp(0.0, 1.0).acos().to_degrees();
             let off = (0..3).map(|i| (cf[i] - cm[i]).powi(2)).sum::<f64>().sqrt() * 1000.0;
             println!(
-                "{}: boy kadın {lf:.0} mm, erkek oturtulmuş {lm:.0} mm; eksen farkı {ang:.1}°, merkez farkı {off:.1} mm; yüzey uzaklığı erkek->kadın {:.1} mm, kadın->erkek {:.1} mm",
+                "{} (+dolgu {}): boy kadın {lf:.0} mm, erkek oturtulmuş {lm:.0} mm; eksen farkı {ang:.1}°, merkez farkı {off:.1} mm; yüzey uzaklığı erkek->kadın {:.1} mm, kadın->erkek {:.1} mm",
                 pairs[k].0,
-                mean_dist(&v3(m), &v3(f)),
-                mean_dist(&v3(f), &v3(m))
+                if fills[k].is_some() { "var" } else { "yok" },
+                mean_dist(&v3(m), &v3f(k)),
+                mean_dist(&v3f(k), &v3(m))
             );
         }
         // Görüş tabanı: kadının ön kolu (ulna ekseni yukarı, ulnadan radiusa sağ).
@@ -2502,6 +2517,9 @@ mod tests {
             let mut meshes: Vec<(&[[f32; 3]], &[u32], [f32; 3])> = Vec::new();
             for b in &fb {
                 meshes.push((&b.positions, &b.indices, white));
+            }
+            for b in fills.iter().flatten() {
+                meshes.push((&b.positions, &b.indices, [120.0, 190.0, 240.0]));
             }
             for b in &mb {
                 meshes.push((&b.positions, &b.indices, red));
