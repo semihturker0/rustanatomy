@@ -1186,6 +1186,41 @@ fn pull_muscles_inside_skin(nodes: &mut [hra::HraNode], systems: &BTreeMap<Strin
     println!("deri içine çekme: {muscles} kas, {verts} köşe itildi");
 }
 
+/// `nlm-yuzey/<FMA>.stl` (NLM mm: x, y, kesit no): kas yüzeyi şablonsuz, yerleştirilmiş çerçevede. Yoksa `None`.
+fn direct_surface(
+    dir: &Path,
+    fma: &str,
+    map: &nlm::NlmToCt,
+    frames: &frames::Frames,
+) -> Result<Option<ObjPart>> {
+    let f = dir.join("nlm-yuzey").join(format!("{fma}.stl"));
+    if !f.exists() {
+        return Ok(None);
+    }
+    let raw = stl::parse(fma, &fs::read(&f)?)?;
+    let (pos, idx) = simplify::weld(&raw.positions, &raw.indices);
+    let (pos, idx) = if idx.len() / 3 > 20_000 {
+        simplify::simplify(&pos, &idx, 20_000)
+    } else {
+        (pos, idx)
+    };
+    let positions: Vec<[f32; 3]> = pos
+        .iter()
+        .map(|p| {
+            // `stl::parse`: (x, y, z) mm -> (-x, z, y) m.
+            let q = [-p[0], p[2], p[1]].map(|v| f64::from(v) * 1000.0);
+            frames.ct_to_placed(map.nlm_to_ct(q)).map(|v| v as f32)
+        })
+        .collect();
+    Ok(Some(ObjPart {
+        file_id: fma.to_owned(),
+        concept: Some(format!("NLM:{fma}")),
+        positions,
+        indices: idx,
+        ..Default::default()
+    }))
+}
+
 fn add_nlm_muscles(
     dir: &Path,
     frames: &frames::Frames,
@@ -1211,6 +1246,7 @@ fn add_nlm_muscles(
     let group = "NLM:muscles".to_owned();
     let mut fmas = BTreeSet::new();
     let (mut report, mut rejected) = (Vec::new(), Vec::new());
+    let mut direct: Vec<String> = Vec::new();
     let opts = fit_template::FitOptions::default();
     // Kabul edilenlerin şablonları (binme ölçüsünde "önce" hali).
     let mut templates: Vec<(String, Vec<[f32; 3]>, Vec<u32>)> = Vec::new();
@@ -1252,6 +1288,19 @@ fn add_nlm_muscles(
             || rep.back_after_mm > 5.0
             || !(0.5..=2.0).contains(&rep.volume_ratio)
         {
+            // Kadının kesitinde zarlarından elle tohumlanmış yüzeyi varsa erkek şablon gerekmez (15 Ara 2026).
+            if let Some(part) = direct_surface(dir, &fma, &map, frames)? {
+                direct.push(fma.clone());
+                let key = format!("NLM:{fma}");
+                let node = &mut nodes[ni];
+                systems.remove(&node.key);
+                systems.insert(key.clone(), System::Muscular);
+                node.key = key;
+                node.parent = Some(group.clone());
+                node.part = Some(part);
+                fmas.insert(fma);
+                continue;
+            }
             rejected.push(format!(
                 "{fma} uyum {:.1}/{:.1} mm hacim {:.2}",
                 rep.fwd_after_mm, rep.back_after_mm, rep.volume_ratio
@@ -1300,6 +1349,7 @@ fn add_nlm_muscles(
         start.elapsed().as_secs_f32(),
         report.join(", ")
     );
+    println!("NLM kasları (doğrudan kesit yüzeyi): {} kas: {}", direct.len(), direct.join(", "));
     nlm_overlap_report(nodes, systems, &templates);
     if !rejected.is_empty() {
         println!(

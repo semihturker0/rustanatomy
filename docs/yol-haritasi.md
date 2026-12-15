@@ -151,10 +151,17 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     - Sonuç: `NLM:` 54 -> 78 kas (önceki en yüksek 65), NLM binme ortanca %11,0 -> %7,5, çekmeden önce deri dışı
       %10'u aşan 36 -> 19. Bölme kapısı 115 -> 118, ama ön kol/elde 30 -> 23: erkek şablonun şekli yetmiyor.
     - Hizalama ve birleştirme betikleri (Python/Blender) henüz depoda değil, `derived/` altında (git dışı).
-    **Kalınan yer / sıradaki:** (1) ön kol kaslarını şablonsuz ayırmak: tam çözünürlükte zar çizgileriyle parçalara
-    bölme denendi ve umut verici (kesit başına 20-30 parça); parçalara ad, kamu malı kesit atlaslarından (Gray 1918
-    şekil 413 ve 417, Braune 1877 levha XXVII-XXVIII); (2) eller: sağ elin yönü ve deriden taşma; (3) sol dirseği
-    de kesitlerden tamamlamak; (4) erkekten kalan kaslarda binme (%14,8), trapez ve baş-boyun.
+    Sağ ön kol kasları şablonsuz YAPILDI (15 Ara 2026): tam çözünürlüklü kesitte (0,33 mm) zar çizgileri sınır,
+    kas başına elle verilen başlangıç noktaları (Gray 1918 şekil 417 ve Braune levha XXVIII'deki dizilişe göre), 3B
+    havza büyütmesi. Yüzeyler `derived/nlm-yuzey/<FMA>.stl` (NLM mm); şablon uydurma reddedilince `main.rs`
+    `direct_surface` bunu koyar. `NLM:` 78 -> 92 kas, sağ ön kolda 2 -> 18; binme ortanca %7,4.
+    - Adlandırma ve sınırlar uzman onayı BEKLİYOR. Zarı görünmeyen, tahmini yerler: FDS/FCR ve PT/FCR üst ucu,
+      ECRL/ECRB. EPB, APL'nin; EIP, EPL'nin; FCU'nun iki başı tek kütlenin içinde (EPB, EIP, FCU humeral başı erkekten).
+    - Doğrudan yüzeylerde yalnız kas gövdesi var, tendonlar yok (bilekte n 1708'de biter).
+    - Dirsek önünde FCR/PT çevresinde girinti var.
+    **Kalınan yer / sıradaki:** (1) aynı işi sol ön kolda yapmak, sol dirseği de kesitlerden tamamlamak; (2) tendonlar;
+    (3) eller: sağ elin yönü ve deriden taşma; (4) erkekten kalan kaslarda binme, trapez ve baş-boyun; (5) Python
+    betiklerini (`hizalama-v2/betik/`) derleyip depoya almak.
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).
