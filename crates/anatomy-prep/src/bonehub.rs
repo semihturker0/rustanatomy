@@ -413,15 +413,17 @@ pub fn place<'a>(
     };
 
     // 5. Kollar: HRA'da kol kemiği yok; BT'de kollar karın üstünde kıvrık, HRA derisinde yana açık.
-    //    Omuz kemeri göğüsle (T2) gider; humerus / ön kol / el deri eksenlerine döndürülür (arm.rs).
+    //    Omuz kemeri T2'den başlar (5a), kol eklem eklem döner (5b).
     let thorax = t_of("VERTEBRA_T2").unwrap();
     let mut arm_t: std::collections::BTreeMap<String, Similarity> = Default::default();
+    // Boğumlarından açılan parmakların köşeleri (yerleştirilmiş).
+    let mut bent: std::collections::BTreeMap<String, Vec<icp::V3>> = Default::default();
     for side in ["LEFT", "RIGHT"] {
         let get = |n: &str| find(&format!("{n}_{side}"));
-        let hand: Vec<&ObjPart> = bones
+        let hand: Vec<(&str, &ObjPart)> = bones
             .iter()
             .filter(|b| b.region == format!("HAND_{side}"))
-            .map(|b| &b.part)
+            .map(|b| (b.name.as_str(), &b.part))
             .collect();
         // 5a. Omuz kuşağı: BT'de kollar karın üstünde, omuzlar öne alınmış; T2 ile katı gidince akromiyon ve
         //     clavicula dış ucu deriden 2-3 cm yukarı-öne taşıyordu (15 Ara 2026, `shoulder_skin_dir`). Clavicula
@@ -467,60 +469,22 @@ pub fn place<'a>(
         for n in ["CLAVICLE", "SCAPULA"] {
             arm_t.insert(format!("{n}_{side}"), girdle);
         }
-        let fit = crate::arm::fit(
-            &[get("HUMERUS")?],
-            &[get("RADIUS")?, get("ULNA")?],
-            &hand,
-            skin,
-            girdle,
-            side == "LEFT",
-        )?;
-        println!("bonehub kol {side}: {}", fit.report);
-        arm_t.insert(format!("HUMERUS_{side}"), fit.upper);
-        for n in ["RADIUS", "ULNA"] {
-            arm_t.insert(format!("{n}_{side}"), fit.forearm);
+        // 5b. Kol: gerçek eklemlerle (dirsek menteşesi, radiusun ulna etrafında dönmesi, bilek, boğumlar); hedef
+        //     derideki parmak uçları (`pose.rs`, 15 Ara 2026).
+        let pose = crate::pose::solve(get("HUMERUS")?, get("ULNA")?, get("RADIUS")?, &hand, skin, &field, girdle, side == "LEFT")?;
+        println!("bonehub kol {side}: {}", pose.report);
+        for (n, t) in [("HUMERUS", pose.upper), ("ULNA", pose.ulna), ("RADIUS", pose.radius)] {
+            arm_t.insert(format!("{n}_{side}"), t);
         }
-        for b in bones.iter().filter(|b| b.region == format!("HAND_{side}")) {
-            arm_t.insert(b.name.clone(), fit.hand);
+        for (n, _) in &hand {
+            arm_t.insert(n.to_string(), pose.hand);
         }
-        // Parmaklar: BT'de kıvrık, HRA derisinde açık; katı el dönmesi bunu çözemez (el %37 deri dışı).
-        // Her parmağın falanksları kendi metakarp başı (bilekten en uzak ucu) etrafında deri içine döner.
-        let wrist: Vec<icp::V3> = ["CAPITATE", "LUNATE", "SCAPHOID"]
-            .iter()
-            .filter_map(|n| find(&format!("{n}_{side}")).ok())
-            .flat_map(|p| sample(&[p], 500))
-            .map(|q| fit.hand.apply(q))
-            .collect();
-        let wc = wrist.iter().fold([0.0; 3], |s, p| {
-            [0, 1, 2].map(|i| s[i] + p[i] / wrist.len() as f64)
-        });
-        let mut moved = Vec::new();
-        for k in 1..=5 {
-            let mc: Vec<icp::V3> = sample(&[find(&format!("METACARPAL_{k}_{side}"))?], 3_000)
-                .into_iter()
-                .map(|q| fit.hand.apply(q))
-                .collect();
-            let d2 = |p: &icp::V3| (0..3).map(|i| (p[i] - wc[i]).powi(2)).sum::<f64>();
-            let head = *mc.iter().max_by(|a, b| d2(a).total_cmp(&d2(b))).unwrap();
-            let name = format!("PHALANGE_HAND_{k}_{side}");
-            let pts: Vec<icp::V3> = sample(&[find(&name)?], 2_000)
-                .into_iter()
-                .map(|q| fit.hand.apply(q))
-                .collect();
-            let before = field.outside(&pts);
-            let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-            let (r, ..) = crate::arm::optimize_rotation(&field, &pts, head, &axes, 70.0, 0.002);
-            let adj = crate::arm::about(head, r);
-            let after = field.outside(&pts.iter().map(|p| adj.apply(*p)).collect::<Vec<_>>());
-            moved.push(format!(
-                "{k}: {:.0}° %{:.0}->{:.0}",
-                adj.angle_deg(),
-                before * 100.0,
-                after * 100.0
-            ));
-            arm_t.insert(name, adj.compose(&fit.hand));
+        arm_t.insert(format!("METACARPAL_1_{side}"), pose.thumb_mc);
+        for (k, (t, pos)) in pose.fingers.into_iter().enumerate() {
+            let n = format!("PHALANGE_HAND_{}_{side}", k + 1);
+            arm_t.insert(n.clone(), t);
+            bent.insert(n, pos);
         }
-        println!("bonehub parmaklar {side}: {}", moved.join(", "));
     }
 
     // 6. Yerleştir.
@@ -557,8 +521,13 @@ pub fn place<'a>(
             bail!("{}: segment kuralı yok", b.name);
         };
         let mut part = b.part;
-        for v in &mut part.positions {
-            *v = t.apply(v.map(f64::from)).map(|x| x as f32);
+        if let Some(pos) = bent.get(&b.name) {
+            part.positions = pos.iter().map(|p| p.map(|x| x as f32)).collect();
+            part.normals.clear();
+        } else {
+            for v in &mut part.positions {
+                *v = t.apply(v.map(f64::from)).map(|x| x as f32);
+            }
         }
         let key = format!("BH:{}", b.name);
         part.file_id = b.name.clone();

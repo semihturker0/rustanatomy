@@ -60,6 +60,79 @@ pub struct Frames {
     sample_bone: Vec<u32>,
     raw: Grid,
     placed: Grid,
+    forearms: Vec<Forearm>,
+}
+
+/// Ön kolun burulması: radius ulnaya göre `angle` kadar `dir` ekseni (ham çerçeve) etrafında dönmüş. Yumuşak doku
+/// iki kemiğin yanında kemikle, uzağında dirsekten bileğe doğru artan payla burulur (15 Ara 2026; en yakın kemiğe
+/// göre ağırlık 80°'lik supinasyonda kasları yırtıyordu).
+struct Forearm {
+    ulna: usize,
+    radius: usize,
+    ulna_pts: Grid,
+    radius_pts: Grid,
+    on_axis: V3,
+    dir: V3,
+    angle: f64,
+    /// Eksen boyunca radiusun dirsek ve bilek ucu.
+    span: (f64, f64),
+}
+
+impl Forearm {
+    fn new(keys: &[String], bones: &[Similarity], samples: &[(u32, V3)], side: &str) -> Option<Forearm> {
+        let find = |n: &str| keys.iter().position(|k| *k == format!("BH:{n}_{side}"));
+        let (ulna, radius, hum) = (find("ULNA")?, find("RADIUS")?, find("HUMERUS")?);
+        let of = |b: usize| -> Vec<V3> { samples.iter().filter(|s| s.0 as usize == b).map(|s| s.1).collect() };
+        let (up, rp, hp) = (of(ulna), of(radius), of(hum));
+        if up.is_empty() || rp.is_empty() || hp.is_empty() {
+            return None;
+        }
+        // Ham çerçevede ulnaya göre radius: x -> R x + t.
+        let m = bones[ulna].inverse().compose(&bones[radius]);
+        let angle = m.angle_deg().to_radians();
+        if !(0.05..3.0).contains(&angle) {
+            return None;
+        }
+        let r = &m.rot;
+        let k = 1.0 / (2.0 * angle.sin());
+        let dir = [(r[2][1] - r[1][2]) * k, (r[0][2] - r[2][0]) * k, (r[1][0] - r[0][1]) * k];
+        // Eksen üstündeki nokta: t'nin eksene dik kısmından (t⊥ + cot(a/2) n x t⊥) / 2.
+        let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let along = dot(m.trans, dir);
+        let tp = [0, 1, 2].map(|i| m.trans[i] - along * dir[i]);
+        let c = 1.0 / (angle / 2.0).tan();
+        let nx = [
+            dir[1] * tp[2] - dir[2] * tp[1],
+            dir[2] * tp[0] - dir[0] * tp[2],
+            dir[0] * tp[1] - dir[1] * tp[0],
+        ];
+        let on_axis = [0, 1, 2].map(|i| 0.5 * (tp[i] + c * nx[i]));
+        let pr: Vec<f64> = rp.iter().map(|p| dot(*p, dir)).collect();
+        let (lo, hi) = pr.iter().fold((f64::MAX, f64::MIN), |m, v| (m.0.min(*v), m.1.max(*v)));
+        let hc = hp.iter().map(|p| dot(*p, dir)).sum::<f64>() / hp.len() as f64;
+        let span = if (hc - lo).abs() < (hc - hi).abs() { (lo, hi) } else { (hi, lo) };
+        Some(Forearm {
+            ulna,
+            radius,
+            ulna_pts: Grid::new(up, 0.02),
+            radius_pts: Grid::new(rp, 0.02),
+            on_axis,
+            dir,
+            angle,
+            span,
+        })
+    }
+
+    /// Ulna dönüşümünden önce uygulanacak kısmi dönme.
+    fn twist(&self, p: V3) -> Similarity {
+        let d = |g: &Grid| g.nearest(p, 0.3).map_or(0.3, |x| x.1.sqrt());
+        let w = |d: f64| 1.0 / (d + 0.002).powi(2);
+        let (wu, wr, w0) = (w(d(&self.ulna_pts)), w(d(&self.radius_pts)), w(0.010));
+        let t = (0..3).map(|i| p[i] * self.dir[i]).sum::<f64>();
+        let s = ((t - self.span.0) / (self.span.1 - self.span.0)).clamp(0.0, 1.0);
+        let f = (wr + w0 * s * s * (3.0 - 2.0 * s)) / (wu + wr + w0);
+        crate::arm::about(self.on_axis, crate::arm::rot_axis(self.dir, self.angle * f))
+    }
 }
 
 impl Frames {
@@ -93,8 +166,14 @@ impl Frames {
             .iter()
             .map(|(b, p)| bones[*b as usize].apply(*p))
             .collect();
+        let keys: Vec<String> = f.bones.into_iter().map(|b| b.key).collect();
+        let forearms = ["LEFT", "RIGHT"]
+            .iter()
+            .filter_map(|s| Forearm::new(&keys, &bones, &f.samples, s))
+            .collect();
         Frames {
-            keys: f.bones.into_iter().map(|b| b.key).collect(),
+            forearms,
+            keys,
             bones,
             inverse,
             sample_bone,
@@ -175,14 +254,22 @@ impl Frames {
 
     /// Ham BT çerçevesi (glTF eksenleri, metre) -> yerleştirilmiş.
     pub fn raw_to_placed(&self, p: V3) -> V3 {
-        let mut out = [0.0; 3];
-        for (b, w) in self.weights(&self.raw, p) {
-            let q = self.bones[b].apply(p);
-            for i in 0..3 {
-                out[i] += w * q[i];
+        // Çift kuaterniyon: radius ulnaya göre ~80° dönüyor (supinasyon), doğrusal karışım arada hacmi çökertirdi.
+        let w = self.weights(&self.raw, p);
+        for f in &self.forearms {
+            let wf: f64 = w.iter().filter(|x| x.0 == f.ulna || x.0 == f.radius).map(|x| x.1).sum();
+            if wf > 0.0 {
+                // Ön kol tek kemik gibi: ulna dönüşümü, önünde kısmi burulma.
+                let mut ts = vec![self.bones[f.ulna].compose(&f.twist(p))];
+                let mut ws = vec![(0, wf)];
+                for (b, v) in w.iter().filter(|x| x.0 != f.ulna && x.0 != f.radius) {
+                    ws.push((ts.len(), *v));
+                    ts.push(self.bones[*b]);
+                }
+                return crate::adapt::dq_blend(&ts, &ws, p);
             }
         }
-        out
+        crate::adapt::dq_blend(&self.bones, &w, p)
     }
 
     /// Yerleştirilmiş -> ham BT çerçevesi. Başlangıç: yerleştirilmiş uzayda ağırlıklı ters dönüşüm; sonra
@@ -384,5 +471,33 @@ mod tests {
         );
         let p = [0.15, 0.01, 0.0];
         assert_eq!(f.raw_to_placed(p), g.raw_to_placed(p));
+    }
+
+    /// Radius 80° dönmüş ön kol: kemik noktaları kendi dönüşümünde, aradaki doku sürekli (yırtılma yok).
+    #[test]
+    fn forearm_twist_is_gradual() {
+        let line = |x: f64, z: f64| -> Vec<V3> { (0..120).map(|i| [x, -0.002 * i as f64, z]).collect() };
+        let turn = crate::arm::about([0.0; 3], crate::arm::rot_axis([0.0, 1.0, 0.0], 80f64.to_radians()));
+        let hum: Vec<V3> = (0..100).map(|i| [0.0, 0.02 + 0.002 * i as f64, 0.0]).collect();
+        let (u, r) = (line(-0.015, 0.0), line(0.015, 0.0));
+        let f = Frames::new(
+            vec![
+                ("BH:HUMERUS_LEFT".into(), Similarity::IDENTITY, hum),
+                ("BH:ULNA_LEFT".into(), Similarity::IDENTITY, u.clone()),
+                ("BH:RADIUS_LEFT".into(), turn, r.clone()),
+            ],
+            1000,
+        );
+        let dist = |a: V3, b: V3| crate::icp::dist2(a, b).sqrt();
+        for i in [40, 80, 110] {
+            assert!(dist(f.raw_to_placed(u[i]), u[i]) < 0.002);
+            assert!(dist(f.raw_to_placed(r[i]), turn.apply(r[i])) < 0.002);
+        }
+        // 1 mm'lik adımlar: yan yana noktalar en çok 5 kat açılır.
+        for (y, z) in [(-0.06, 0.02), (-0.12, 0.02), (-0.2, 0.03)] {
+            let p: Vec<V3> = (-40..=40).map(|i| f.raw_to_placed([i as f64 * 0.001, y, z])).collect();
+            let m = p.windows(2).map(|w| dist(w[0], w[1])).fold(0.0, f64::max);
+            assert!(m < 0.005, "y {y}: {:.1} mm", m * 1000.0);
+        }
     }
 }

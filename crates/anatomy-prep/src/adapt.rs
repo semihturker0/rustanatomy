@@ -672,7 +672,7 @@ fn quat_from_rot(r: &[[f64; 3]; 3]) -> Quat {
 /// Çift kuaterniyonlu harmanlama (Kavan 2008), ölçekli dönüşümler için: ölçek ağırlıklı ortalamayla önden
 /// uygulanır; her çapanın ölçek farkı (s - s̄) R p ötelemesine katılır, böylece tek çapada sonuç dönüşümün
 /// kendisi. Doğrusal harmanlamanın aksine büyük dönme farkında hacmi çökertmez.
-fn dq_blend(transforms: &[Similarity], ws: &[(usize, f64)], p: V3) -> V3 {
+pub(crate) fn dq_blend(transforms: &[Similarity], ws: &[(usize, f64)], p: V3) -> V3 {
     let wsum: f64 = ws.iter().map(|x| x.1).sum();
     let sbar: f64 = ws.iter().map(|(l, w)| w * transforms[*l].scale).sum::<f64>() / wsum;
     let x = p.map(|v| v * sbar);

@@ -30,6 +30,7 @@ mod nlm;
 mod nlm_muscles;
 mod nlm_tissue;
 mod overlap;
+mod pose;
 mod obj;
 mod simplify;
 mod stl;

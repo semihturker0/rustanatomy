@@ -164,10 +164,17 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     sağdan aynalandı (kemik hizasıyla), elle düzeltildi. Sağda düzeltme: dirsek önündeki oval kas FCR değil PT
     (iki kolda radiusa kadar izlendi). `NLM:` 92 -> 102 kas; sol ön kolda 16, sağda 18; binme ortanca %8,0.
     - Sol FCR ve PL erkekten kaldı (gerilmiş üçgen elemesi, hat günlüğü). Sağ ön yüzde yüzey hâlâ yamalı.
-    **Kalınan yer / sıradaki:** (1) **ön kolların yönü iki tarafta farklı:** önden bakınca sağda avuç, solda el
-    sırtı görünüyor; `arm::fit` avuç/omuz dönmesi denetlenecek, eller de bununla birlikte; (2) tendonlar;
-    (3) erkekten kalan kaslarda binme, trapez ve baş-boyun; (4) Python betiklerini (`hizalama-v2/betik/`) derleyip
-    depoya almak.
+    Kol duruşu ve eller YAPILDI (15 Ara 2026, `pose.rs`; eski `arm::fit` silindi): sol el 180° tersti (avuç yönü
+    işaretsiz normalden bulunuyordu) ve radius ulnaya göre hiç dönmüyordu. Şimdi gerçek eklemler: dirsek ekseni
+    epikondillerden, radius ulna etrafında (sağ +82°, sol -81°; iki kol ayrı çözüldü), bilek, boğumlarından açılan
+    parmaklar; hedef derideki beş parmak ucu. Kol ölçeği 1,008 / 1,015 (HRA derisinin kolu biraz uzun). Falanks boy
+    oranları genel, bu kadında ölçülmedi.
+    - `frames.rs`: çift kuaterniyon; ön kol dokusu dirsekten bileğe giderek burulur (`Forearm`).
+    - Sonuç: erkek kas binmesi ortanca %15,0 -> %11,7, ham kalan parça 76 -> 69, deri dışı el %47 -> %0, parmak
+      %14-15. `NLM:` 102 -> 98 (4 ön kol kası yeni burulmada elendi), NLM binme %8,1.
+    **Kalınan yer / sıradaki:** (1) dirsek çevresi: ön kol kaslarının üst uçları orada dağılıyor, üst kolla birleşim
+    kopuk; (2) tendonlar; (3) erkekten kalan kaslarda binme, baş-boyun; (4) Python betiklerini
+    (`hizalama-v2/betik/`) derleyip depoya almak.
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).

@@ -1,17 +1,11 @@
 //! Kadın kollarını HRA derisine oturtma (kullanıcı kararı 7 Ara 2026: segment başına katı, deriye göre).
 //!
-//! HRA'da kol kemiği yok; BoneHub kemikleri BT'deki kadavra duruşunda (kollar karın üstünde kıvrık),
-//! HRA derisinde kollar yana açık. Kemik şekli korunur, yalnız eklem açıları değişir (ileri kinematik):
-//! 1. deri ekseni: omuzdan elin en dış noktasına doğru, dilim merkezlerinden (`centerline`);
-//! 2. humerus omuz eklemi etrafında üst kol eksenine, ön kol dirsek etrafında ön kol eksenine,
-//!    el bilek etrafında el eksenine döner; avuç yönü elin deri yüzeyinin düzleminden.
-//!
-//! Sonuç "yaklaşık"tır: deri ekseni kemik eksenine birebir denk değildir (kas/yağ dağılımı).
+//! Deri içi ölçüsü, deri içine çekme, dönme araması ve bağışçı dolgusu. Kolun duruşu: `pose.rs` (15 Ara 2026; önceki
+//! segment başına katı yerleştirme kaldırıldı).
 
 use crate::icp::{Similarity, V3};
 use crate::obj::ObjPart;
 use crate::vhf::sample;
-use anyhow::{ensure, Result};
 
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -35,9 +29,6 @@ fn cross(a: V3, b: V3) -> V3 {
 fn norm(a: V3) -> V3 {
     let n = dot(a, a).sqrt();
     mul(a, 1.0 / n)
-}
-fn mid(a: V3, b: V3) -> V3 {
-    mul(add(a, b), 0.5)
 }
 fn mat_vec(r: &[[f64; 3]; 3], v: V3) -> V3 {
     [0, 1, 2].map(|i| dot(r[i], v))
@@ -122,49 +113,6 @@ pub(crate) fn about(p: V3, r: [[f64; 3]; 3]) -> Similarity {
         rot: r,
         trans: sub(p, mat_vec(&r, p)),
     }
-}
-
-/// `p`'den çıkan, `len` uzunluklu deri ekseni: `r` yarıçaplı silindirdeki deri noktalarının 1 cm'lik
-/// dilim merkezlerine doğru yönlerin uzaklıkla ağırlıklı ortalaması. Birkaç kez yinelenir.
-/// Dönen: (yön, son turda kullanılan nokta sayısı).
-fn centerline(skin: &[V3], p: V3, guess: V3, len: f64, r: f64) -> (V3, usize) {
-    let mut g = norm(guess);
-    let mut used = 0;
-    for _ in 0..6 {
-        let slabs = (len / 0.01).ceil() as usize;
-        let mut acc = vec![([0.0; 3], 0usize); slabs];
-        for q in skin {
-            let d = sub(*q, p);
-            let t = dot(d, g);
-            if t < 0.02 || t >= len {
-                continue;
-            }
-            let perp = sub(d, mul(g, t));
-            if dot(perp, perp) > r * r {
-                continue;
-            }
-            let k = ((t / 0.01) as usize).min(slabs - 1);
-            acc[k].0 = add(acc[k].0, *q);
-            acc[k].1 += 1;
-        }
-        let mut dir = [0.0; 3];
-        used = 0;
-        for (sum, n) in &acc {
-            if *n < 5 {
-                continue;
-            }
-            used += n;
-            let c = mul(*sum, 1.0 / *n as f64);
-            let d = sub(c, p);
-            let w = dot(d, d).sqrt();
-            dir = add(dir, mul(norm(d), w));
-        }
-        if used == 0 {
-            break;
-        }
-        g = norm(dir);
-    }
-    (g, used)
 }
 
 /// Deri "içerisi" ölçüsü: en yakın deri köşesi ve onun (dışa bakan) normali.
@@ -370,233 +318,6 @@ pub fn optimize_rotation(
     (rotate(&best), before, best_cost, best)
 }
 
-/// `v`ye dik iki birim eksen.
-pub fn perpendiculars(v: V3) -> [V3; 2] {
-    let v = norm(v);
-    let helper = if v[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
-    let a = norm(cross(v, helper));
-    [a, cross(v, a)]
-}
-
-pub struct ArmFit {
-    pub upper: Similarity,
-    pub forearm: Similarity,
-    pub hand: Similarity,
-    pub report: String,
-}
-
-/// `base`: kemiklerin önce uygulanan dönüşümü (göğüs kafesi). `left`: kişinin solu (+X).
-pub fn fit(
-    upper: &[&ObjPart],
-    fore: &[&ObjPart],
-    hand: &[&ObjPart],
-    skin: &ObjPart,
-    base: Similarity,
-    left: bool,
-) -> Result<ArmFit> {
-    let tf = |ps: &[&ObjPart]| -> Vec<V3> {
-        sample(ps, 40_000)
-            .into_iter()
-            .map(|q| base.apply(q))
-            .collect()
-    };
-    let (u, f, h) = (tf(upper), tf(fore), tf(hand));
-    let (cu, au) = pca(&u);
-    let (cf, af) = pca(&f);
-    let (ch, ah) = pca(&h);
-    // Eksenler distale doğru.
-    let orient = |a: V3, toward: V3| {
-        if dot(a, toward) < 0.0 {
-            mul(a, -1.0)
-        } else {
-            a
-        }
-    };
-    let au = orient(au[0], sub(cf, cu));
-    let af = orient(af[0], sub(ch, cf));
-    let ah0 = orient(ah[0], sub(ch, cf));
-    let span = |pts: &[V3], c: V3, a: V3| {
-        pts.iter()
-            .map(|q| dot(sub(*q, c), a))
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
-                (lo.min(t), hi.max(t))
-            })
-    };
-    let (u0, u1) = span(&u, cu, au);
-    let (f0, f1) = span(&f, cf, af);
-    let (h0, h1) = span(&h, ch, ah0);
-    // Omuz eklemi: humerus başının merkezi (tepeden ~2 cm içeride).
-    let s = add(cu, mul(au, u0 + 0.022));
-    // Dirsek: menteşe eklemi. Merkez humerusun eklem yüzünde (distal ucun 12 mm içi; ön kol kemiklerinin üst
-    // ucu BT görüş alanında kesik, orta nokta eklemin ~3 cm altına düşüyordu: 14 Ara 2026). Eksen: BT'deki kıvrık
-    // duruşta humerus ve ön kol eksenlerinin ikisine de dik yön (menteşe ekseni ikisine de diktir).
-    let e = add(cu, mul(au, u1 - 0.012));
-    let hinge = norm(cross(au, af));
-    let _ = f0;
-    let w = mid(add(cf, mul(af, f1)), add(ch, mul(ah0, h0)));
-
-    let skin_pts: Vec<V3> = sample(&[skin], 400_000)
-        .into_iter()
-        .filter(|q| if left { q[0] > 0.0 } else { q[0] < 0.0 })
-        .collect();
-    ensure!(!skin_pts.is_empty(), "derinin bu tarafı boş");
-    // Elin ucu: bu taraftaki en dış deri noktası (HRA'da kollar yana açık, parmaklar en dışta).
-    let tip = *skin_pts
-        .iter()
-        .max_by(|a, b| a[0].abs().total_cmp(&b[0].abs()))
-        .unwrap();
-
-    // Deri içinde kalma inceltmesi: deri ekseni yalnız başlangıç; her segment eklemi etrafında deri içinde
-    // kalacak şekilde döner (obez kolda kemik derinin ortasında değil; dirsek arkası ve avuç taşıyordu).
-    let field = SkinField::new(skin);
-    let pts_of = |ps: &[&ObjPart], t: &Similarity| -> Vec<V3> {
-        sample(ps, 3_000).into_iter().map(|q| t.apply(q)).collect()
-    };
-    let matmul = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| -> [[f64; 3]; 3] {
-        let mut m = [[0.0; 3]; 3];
-        for i in 0..3 {
-            for j in 0..3 {
-                m[i][j] = (0..3).map(|k| a[i][k] * b[k][j]).sum();
-            }
-        }
-        m
-    };
-
-    // 1. Üst kol: deri eksenine, sonra omuz etrafında incelt (iki dik eksen). Humerusun kendi ekseni etrafındaki
-    //    dönmesi 2. adımda dirseğe göre seçilir.
-    let lu = dot(sub(e, s), sub(e, s)).sqrt();
-    let (gu, nu) = centerline(&skin_pts, s, sub(tip, s), lu, 0.065);
-    let r1a = rot_between(au, gu);
-    let t_up0 = about(s, r1a).compose(&base);
-    let out_up0 = field.outside(&pts_of(upper, &t_up0));
-    let (ru, ..) = optimize_rotation(&field, &pts_of(upper, &t_up0), s, &perpendiculars(gu), 35.0, 0.008);
-    let r1b = matmul(ru, r1a);
-    let gu_b = mat_vec(&ru, gu);
-    let e1 = about(s, r1b).apply(e);
-
-    // 2. Ön kol. Omuz bilyeli eklem: humerus kendi ekseni (gu_b) etrafında da döner; açı, dirsek menteşesinin deri
-    //    ön kol eksenine dik düşeceği en küçük dönme (ön kol yalnız menteşeyle oraya bükülebilsin; e1 bu eksende,
-    //    yerinde kalır): a + b cos ψ + c sin ψ = 0. Sonra ön kol yalnız menteşe etrafında bükülür (en kısa yoldan
-    //    dönme ön kolu kendi ekseni etrafında da çeviriyordu: dirsekte imkânsız 60-70° burulma, 14 Ara 2026).
-    let lf = dot(sub(w, e), sub(w, e)).sqrt();
-    let (gf, nf) = centerline(&skin_pts, e1, sub(tip, e1), lf, 0.05);
-    let hinge_b = mat_vec(&r1b, hinge);
-    let hpar = mul(gu_b, dot(hinge_b, gu_b));
-    let hperp = sub(hinge_b, hpar);
-    let hc = cross(gu_b, hperp);
-    let (a, b, c) = (dot(hpar, gf), dot(hperp, gf), dot(hc, gf));
-    let phi = c.atan2(b);
-    let d = (-a / b.hypot(c).max(1e-12)).clamp(-1.0, 1.0).acos();
-    let wrap = |x: f64| (x + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
-    let shoulder_twist = [wrap(phi + d), wrap(phi - d)]
-        .into_iter()
-        .min_by(|x, y| x.abs().total_cmp(&y.abs()))
-        .unwrap();
-    let r1 = matmul(rot_axis(gu_b, shoulder_twist), r1b);
-    let t_upper = about(s, r1).compose(&base);
-    let af1 = mat_vec(&r1, af);
-    let hinge1 = mat_vec(&r1, hinge);
-    let flat = |v: V3| norm(sub(v, mul(hinge1, dot(v, hinge1))));
-    let (pa, pg) = (flat(af1), flat(gf));
-    let flex = dot(cross(pa, pg), hinge1).atan2(dot(pa, pg));
-    let r2 = rot_axis(hinge1, flex);
-    let off_hinge = dot(mat_vec(&r2, af1), gf).clamp(-1.0, 1.0).acos().to_degrees();
-    let chain_f0 = about(e1, r2).compose(&about(s, r1));
-    let t_fore0 = chain_f0.compose(&base);
-    let out_fore0 = field.outside(&pts_of(fore, &t_fore0));
-    // İnceltme de anatomik: dirsek bükülmesi, sonra humerusun kendi ekseni etrafında dönme (eksen e1'den geçer;
-    // aynı dönme humerusa da uygulanır). Yalnız menteşeyle sağ ön kol derinin %43 dışında kalıyordu.
-    let hum_axis = mat_vec(&r1, au);
-    let (rf, _, _, ang) =
-        optimize_rotation(&field, &pts_of(fore, &t_fore0), e1, &[hinge1, hum_axis], 80.0, 0.006);
-    let t_upper = about(s, rot_axis(hum_axis, ang[1].to_radians())).compose(&t_upper);
-    let chain_f = about(e1, rf).compose(&chain_f0);
-    let t_fore = chain_f.compose(&base);
-
-    // 3. El
-    let w2 = chain_f.apply(w);
-    let ah2 = norm(mat_vec(&chain_f.rot, ah0));
-    let lh = h1 - h0;
-    let (gh, nh) = centerline(&skin_pts, w2, sub(tip, w2), lh, 0.06);
-    let r3 = rot_between(ah2, gh);
-    // Avuç yönü: el kemiklerinin ve elin derisinin en küçük ana ekseni (düzlem normali).
-    let chain_h = about(w2, r3).compose(&chain_f);
-    let hb: Vec<V3> = sample(hand, 20_000)
-        .into_iter()
-        .map(|q| chain_h.apply(base.apply(q)))
-        .collect();
-    let nb = pca(&hb).1[2];
-    let hs: Vec<V3> = skin_pts
-        .iter()
-        .copied()
-        .filter(|q| {
-            let d = sub(*q, w2);
-            let t = dot(d, gh);
-            let perp = sub(d, mul(gh, t));
-            (0.0..=lh).contains(&t) && dot(perp, perp) < 0.07 * 0.07
-        })
-        .collect();
-    let mut twist = 0.0;
-    if hs.len() > 50 {
-        let ns = pca(&hs).1[2];
-        let proj = |n: V3| norm(sub(n, mul(gh, dot(n, gh))));
-        let (pb, mut ps) = (proj(nb), proj(ns));
-        if dot(pb, ps) < 0.0 {
-            ps = mul(ps, -1.0); // normalin işareti belirsiz: en küçük dönmeyi seç
-        }
-        twist = dot(cross(pb, ps), gh).atan2(dot(pb, ps));
-    }
-    let r4 = rot_axis(gh, twist);
-    let t_hand0 = about(w2, r4).compose(&chain_h).compose(&base);
-    let out_hand0 = field.outside(&pts_of(hand, &t_hand0));
-    let [p1, p2] = perpendiculars(gh);
-    let (rh, ..) = optimize_rotation(&field, &pts_of(hand, &t_hand0), w2, &[p1, p2, gh], 45.0, 0.004);
-    let t_hand = about(w2, rh).compose(&t_hand0);
-    let out_before = [out_up0, out_fore0, out_hand0];
-    let out_after = [
-        field.outside(&pts_of(upper, &t_upper)),
-        field.outside(&pts_of(fore, &t_fore)),
-        field.outside(&pts_of(hand, &t_hand)),
-    ];
-
-    let deg = |r: &[[f64; 3]; 3]| {
-        (((r[0][0] + r[1][1] + r[2][2]) - 1.0) / 2.0)
-            .clamp(-1.0, 1.0)
-            .acos()
-            .to_degrees()
-    };
-    let report = format!(
-        "deri ekseni: omuz {:.0}° (kendi ekseninde {:.0}°), dirsek {:.0}° (menteşe; deri ekseniyle kalan açı {off_hinge:.0}°), bilek {:.0}°, avuç {:.0}° (deri noktası {nu}/{nf}/{nh}); \
-         inceltme: {:.0}°/{:.0}° (menteşe {:.0}°, omuz dönmesi {:.0}°)/{:.0}°; deri dışı %: üst kol {:.0}->{:.0}, ön kol {:.0}->{:.0}, el {:.0}->{:.0}",
-        deg(&r1a),
-        shoulder_twist.to_degrees(),
-        deg(&r2),
-        deg(&r3),
-        twist.to_degrees(),
-        deg(&ru),
-        deg(&rf),
-        ang[0],
-        ang[1],
-        deg(&rh),
-        out_before[0] * 100.0,
-        out_after[0] * 100.0,
-        out_before[1] * 100.0,
-        out_after[1] * 100.0,
-        out_before[2] * 100.0,
-        out_after[2] * 100.0,
-    );
-    Ok(ArmFit {
-        upper: t_upper,
-        forearm: t_fore,
-        hand: t_hand,
-        report,
-    })
-}
-
 /// Kaynak BT'nin görüş alanı dışında kalan kemik parçasını bir bağışçı kemikten doldurur
 /// (12 Ara 2026; önceki "kesik uçtan öte" kuralının yerine).
 ///
@@ -749,24 +470,4 @@ mod tests {
         assert!(ax[0][0].abs() > 0.99);
     }
 
-    /// Eğik silindir yüzeyinden eksen bulunur.
-    #[test]
-    fn centerline_of_cylinder() {
-        let axis = norm([1.0, -2.0, 0.3]);
-        let u = norm(cross(axis, [0.0, 0.0, 1.0]));
-        let v = cross(axis, u);
-        let mut pts = Vec::new();
-        for i in 0..200 {
-            for k in 0..24 {
-                let a = k as f64 / 24.0 * std::f64::consts::TAU;
-                let t = i as f64 * 0.002;
-                pts.push(add(
-                    mul(axis, t),
-                    add(mul(u, 0.04 * a.cos()), mul(v, 0.04 * a.sin())),
-                ));
-            }
-        }
-        let (g, n) = centerline(&pts, [0.0; 3], add(axis, [0.3, 0.0, 0.0]), 0.35, 0.06);
-        assert!(n > 0 && dot(g, axis) > 0.999, "{g:?}");
-    }
 }
