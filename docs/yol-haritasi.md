@@ -159,9 +159,15 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
       ECRL/ECRB. EPB, APL'nin; EIP, EPL'nin; FCU'nun iki başı tek kütlenin içinde (EPB, EIP, FCU humeral başı erkekten).
     - Doğrudan yüzeylerde yalnız kas gövdesi var, tendonlar yok (bilekte n 1708'de biter).
     - Dirsek önünde FCR/PT çevresinde girinti var.
-    **Kalınan yer / sıradaki:** (1) aynı işi sol ön kolda yapmak, sol dirseği de kesitlerden tamamlamak; (2) tendonlar;
-    (3) eller: sağ elin yönü ve deriden taşma; (4) erkekten kalan kaslarda binme, trapez ve baş-boyun; (5) Python
-    betiklerini (`hizalama-v2/betik/`) derleyip depoya almak.
+    Sol dirsek ve sol ön kol YAPILDI (15 Ara 2026): sol humerus, ulna, radius da kesitlerden tam
+    (`bonehub-female-tam/*_LEFT.stl`); iki kolda da bağışçı/erkek kemik kalmadı. Sol kasların başlangıç noktaları
+    sağdan aynalandı (kemik hizasıyla), elle düzeltildi. Sağda düzeltme: dirsek önündeki oval kas FCR değil PT
+    (iki kolda radiusa kadar izlendi). `NLM:` 92 -> 102 kas; sol ön kolda 16, sağda 18; binme ortanca %8,0.
+    - Sol FCR ve PL erkekten kaldı (gerilmiş üçgen elemesi, hat günlüğü). Sağ ön yüzde yüzey hâlâ yamalı.
+    **Kalınan yer / sıradaki:** (1) **ön kolların yönü iki tarafta farklı:** önden bakınca sağda avuç, solda el
+    sırtı görünüyor; `arm::fit` avuç/omuz dönmesi denetlenecek, eller de bununla birlikte; (2) tendonlar;
+    (3) erkekten kalan kaslarda binme, trapez ve baş-boyun; (4) Python betiklerini (`hizalama-v2/betik/`) derleyip
+    depoya almak.
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).
