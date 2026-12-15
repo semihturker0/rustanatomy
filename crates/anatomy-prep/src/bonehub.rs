@@ -21,6 +21,13 @@ pub struct Bone {
     pub part: ObjPart,
 }
 
+/// BT'nin kestiği kemiğin kadının renkli kesitlerinden tamamlanmış hali: `<dir>-tam/<KEMİK>.stl`.
+pub fn complete_path(dir: &Path, name: &str) -> std::path::PathBuf {
+    let mut d = dir.as_os_str().to_owned();
+    d.push("-tam");
+    Path::new(&d).join(format!("{name}.stl"))
+}
+
 /// Tüm bölge klasörlerindeki STL'leri okur (sıralı).
 pub fn read_dir(dir: &Path) -> Result<Vec<Bone>> {
     let mut out = Vec::new();
@@ -40,7 +47,9 @@ pub fn read_dir(dir: &Path) -> Result<Vec<Bone>> {
             let Some(name) = file.strip_suffix(".stl") else {
                 bail!("beklenmeyen dosya: {region}/{file}");
             };
-            let bytes = std::fs::read(f.path())?;
+            // Tamamlanmış kemik varsa onun yerine geçer (aynı çerçeve, LPS mm; 15 Ara 2026).
+            let full = complete_path(dir, name);
+            let bytes = std::fs::read(if full.exists() { full } else { f.path() })?;
             let mut part = stl::parse(name, &bytes)?;
             stl::reinterpret_as_lps(&mut part);
             (part.positions, part.indices) = simplify::weld(&part.positions, &part.indices);

@@ -138,9 +138,23 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     ~90° başka çözüme atladı, dirsek dolguları %9 -> %89 deri dışı (olecranon yana-arkaya taşıyor); `NLM:` 65 -> 54
     (eski atlas), binme %12,5 -> %15,5. Neden: `arm::fit` dolguları görmüyor (dolgular yerleştirmeden sonra
     üretiliyor; sağ ulnanın %75'i görüş alanı dışında), humerus dönmesi zayıf belirleniyor.
-    **Kalınan yer / sıradaki:** (1) dolguları BT çerçevesinde üretip `arm::fit` deri cezasına katmak, hattı
-    çalıştırmak; (2) el kararsızlığı (el inceltmesi eli içeri sokamıyor, deri dışı %17 -> %30); (3) atlası yeniden
-    kurup bölmeyi çalıştırmak; (4) binme, ham kalan parçalar (92), ön kol NLM, baş-boyun şişmesi, trapez kırışığı.
+    Asıl neden bulundu (15 Ara 2026): **NLM kesitleri ile BT yanlış hizalıydı.** Hizalama deri/yağ dış hattına
+    bakıyordu; kemikler kesite tek tek oturtulunca (kemik içi/dışı parlaklık farkı) gövdede ~1 cm, sağ ön kolda
+    10 mm, sol kolda 16-17 mm kayma çıktı, kafada 1,5 mm. Beden n 1495'te iki bloğa ayrılmış, humerus iki parça.
+    - `nlm-ince.json` v2: 48 kemik/kemik grubu, her biri rijit (eskisi `nlm-ince-v1.json`). Sağlama: ayrı ayrı
+      hizalanan humerus, ulna ve radius dirsek noktasında 1-3 mm içinde buluşuyor. Sol 3., sağ 12. kaburga ve
+      sternum güvenilmez, dosyada yok. Doku maskesi ve bölme atlası (v6) artık bu hizalamayı kullanıyor
+      (`NlmToCt::lattice`); önce yalnız küresel dönüşümü kullanıyorlardı.
+    - Sağ humerus, ulna, radius tam: BT'nin kestiği dirsek renkli kesitlerden bölütlendi, Blender'da BT kemiğiyle
+      birleştirildi (`data/raw/bonehub-female-tam/*.stl`, varsa `bonehub.rs` onu okur, dolgu yapılmaz). Sağ kolun
+      bozukluğu düzeldi (ön kol deri dışı %0).
+    - Sonuç: `NLM:` 54 -> 78 kas (önceki en yüksek 65), NLM binme ortanca %11,0 -> %7,5, çekmeden önce deri dışı
+      %10'u aşan 36 -> 19. Bölme kapısı 115 -> 118, ama ön kol/elde 30 -> 23: erkek şablonun şekli yetmiyor.
+    - Hizalama ve birleştirme betikleri (Python/Blender) henüz depoda değil, `derived/` altında (git dışı).
+    **Kalınan yer / sıradaki:** (1) ön kol kaslarını şablonsuz ayırmak: tam çözünürlükte zar çizgileriyle parçalara
+    bölme denendi ve umut verici (kesit başına 20-30 parça); parçalara ad, kamu malı kesit atlaslarından (Gray 1918
+    şekil 413 ve 417, Braune 1877 levha XXVII-XXVIII); (2) eller: sağ elin yönü ve deriden taşma; (3) sol dirseği
+    de kesitlerden tamamlamak; (4) erkekten kalan kaslarda binme (%14,8), trapez ve baş-boyun.
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).

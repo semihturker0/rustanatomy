@@ -437,3 +437,12 @@ segmentasyon bizim işimiz (Andreassen alt beden için yapmış).
 
 **NIH 3D iskeleti** (`3DPX-016838`, "Licensing: CC-BY"; kullanıcı indirdi): `data/raw/nih3d-skeleton/`
 (glb/stl/obj/blend). Kaynak BT ve cinsiyet hâlâ bilinmiyor; kullanılmadı.
+
+### 3.8 Başvuru kitapları (15 Ara 2026)
+Yalnız okumak için (`data/raw/kitaplar/`, git dışı); görselleri uygulamaya ya da depoya girmez. Kaynak archive.org.
+- Braune, *An Atlas of Topographical Anatomy after Plane Sections of Frozen Bodies*, 1877
+  (`atlasoftopograph00brauuoft`, "NOT_IN_COPYRIGHT"; Braune ö. 1892): kol kesitleri levha XXVII-XXVIII.
+- Gray, *Anatomy of the Human Body*, 1918 (`anatomyofhumanbo00grayrich`, "NOT_IN_COPYRIGHT"): üst kol ve ön kol
+  kesitleri şekil 413 ve 417 (Eycleshymer ve Schoemaker'dan). ABD'de kamu malı; Türkiye'deki süresi doğrulanmadı.
+- Berry, *A Clinical Atlas of Sectional and Topographical Anatomy*, 1911 (`cu31924024791646`): ABD'de 1929 öncesi;
+  kayıtta telif bilgisi yok, Türkiye'deki süresi doğrulanmadı.

@@ -31,13 +31,14 @@ Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritas
 "Revizyon"); veri ayrıntıları `docs/veri-kaynaklari.md` 3.7.
 - Kadın beden kaynakları: HRA (organlar, deri), VHF bacak seti (Andreassen, `vhf.rs`), BoneHub iskeleti (`bonehub.rs`,
   `arm.rs`), kadının kendi BT'sinden hyoid ve kostal kıkırdaklar 1-10 (`ct.rs`, `costal.rs`, anahtar `CT:<FMA>`),
-  dirsekte görüş alanı dışı dilim bağışçıdan (`DONOR:` Utah humerusu, `MALE:` ön kol), üst gövde kaslarının çoğu hâlâ
-  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık"); 65'i (14 Ara) kadının kendi kesitlerine uydurulmuş (`NLM:`).
+  sol dirsekte görüş alanı dışı dilim bağışçıdan (`DONOR:` Utah humerusu, `MALE:` ön kol), üst gövde kaslarının çoğu hâlâ
+  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık"); 78'i (15 Ara) kadının kendi kesitlerine uydurulmuş (`NLM:`).
 - Üst gövde kasları kadının NLM renkli kesitlerinden (adım 3c) SÜRÜYOR: hizalama (`nlm.rs`, `NlmToCt`), kas dokusu
   maskesi (`nlm_tissue.rs`), yüzey ve hat bağlantısı (`nlm_muscles.rs`, `NLM:<FMA>`) hazır; kaslara bölme
-  (`muscle_split.rs`, kalite kapısı, boşaltım etiketleri) ve şablon uydurma (`fit_template.rs`, ölçüler; binme `overlap.rs`; uyarlamada kayma yumuşatma), kol/dirsek (`arm.rs` menteşe, DQS, deri içine çekme): 65 kas NLM (14 Ara), kalanı
-  erkekten. 15 Ara: omuz kuşağı SK eklemi etrafında döndürüldü, sağ kol bozuldu; kalınan yer
-  yol haritası adım 3c sonu (dolguları `arm::fit`'e katmak). Ara veriler `data/raw/nlm-vhf/derived/` (git dışı); kadın parçaları önbelleği `assets/debug/` (`cache.rs`, `frames.rs`), hat her çalışınca yazılır.
+  (`muscle_split.rs`, kalite kapısı, boşaltım etiketleri) ve şablon uydurma (`fit_template.rs`, ölçüler; binme `overlap.rs`; uyarlamada kayma yumuşatma), kol/dirsek (`arm.rs` menteşe, DQS, deri içine çekme): 78 kas NLM (15 Ara), kalanı
+  erkekten. 15 Ara: NLM-BT hizalaması kemik başına yeniden kuruldu (asıl hata buydu, 7-17 mm), sağ dirsek kesitlerden
+  tamamlandı (`data/raw/bonehub-female-tam/`). Sıradaki: ön kol kaslarını zar çizgileri + kesit atlaslarıyla
+  ayırmak, eller; bkz. yol haritası adım 3c sonu. Blender 4.5 bu işler için kullanıcı onayıyla kullanılıyor. Ara veriler `data/raw/nlm-vhf/derived/` (git dışı); kadın parçaları önbelleği `assets/debug/` (`cache.rs`, `frames.rs`), hat her çalışınca yazılır.
 - Terimler: Japonca BodyParts3D listelerinden (`ja.rs`), Japonca font Noto Sans JP alt kümesi (`font.rs`,
   OFL); Türkçe tablo boş: Türkçe adlar uzman anatomist onayıyla girilecek (13 Ara 2026 kararı).
 - Görüntüleyici: bevy 0.20.1 + bevy_egui 0.43.1 (sabit); seçim/ad/arama/katmanlar/X-ray, Beden: Erkek / Kadın.

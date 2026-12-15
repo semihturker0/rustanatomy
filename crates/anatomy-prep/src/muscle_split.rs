@@ -453,7 +453,7 @@ pub fn far_sink(
 pub fn build_atlas(
     jobs: &[&crate::cache::CachedPart],
     frames: &crate::frames::Frames,
-    reg: &Similarity,
+    reg: &(dyn Fn(V3) -> V3 + Sync),
     d: Dims,
     body: &[u8],
     step: usize,
@@ -512,7 +512,7 @@ pub fn build_atlas(
         for b in 0..f[1] {
             for a in 0..f[0] {
                 let nlm = mm_at(d, [a * step, b * step, c * step].map(|v| v as f64));
-                let q = frames.ct_to_placed(reg.apply(nlm));
+                let q = frames.ct_to_placed(reg(nlm));
                 row.push(q.map(|v| v * 1000.0 + PLACED_OFF_MM));
             }
         }
@@ -1115,7 +1115,7 @@ mod tests {
         let a = build_atlas(
             &[&part],
             &frames,
-            &Similarity::IDENTITY,
+            &|p| p,
             d,
             &body,
             4,
@@ -1351,8 +1351,9 @@ mod tests {
         // Atlas (önbellekli). Gövde: renk dokusu (maskeden bağımsız, önbellek her maskeyle geçerli).
         // v3: boşaltım etiketleri (VHF kalça/uyluk kasları) da atlasta. v4: uyarlanmış kaslar düzeltilmiş kemik
         // oturtmasıyla (ölçek kapısı, kol dolguları, uç hizalama; 14 Ara 2026). v5: dirsek menteşesi ve uzun kemik
-        // dönme taraması.
-        let ac = big.join("atlas-v5.bin");
+        // dönme taraması. v6: NLM -> BT kemik başına hizalamayla (`nlm-ince.json` v2; önce yalnız küresel dönüşümdü,
+        // gövde ve kollar 7-17 mm kayıktı; 15 Ara 2026) ve tam sağ kol kemikleriyle.
+        let ac = big.join("atlas-v6.bin");
         let atlas = read_atlas_cache(&ac).unwrap_or_else(|| {
             let parts =
                 crate::cache::read_parts(&Path::new(DEBUG).join(crate::cache::PARTS)).unwrap();
@@ -1364,7 +1365,10 @@ mod tests {
                     u8::from(v.tissue(x, y, z))
                 })
                 .collect();
-            let a = build_atlas(&atlas_parts(&parts), &frames, &reg, d, &body, 4, 2.0, 4);
+            let fine = crate::nlm::NlmToCt::read(&Path::new(DERIVED).join("nlm-ince.json"))
+                .unwrap()
+                .lattice([d.w, d.h, d.nz], d.bin, d.n0, 4);
+            let a = build_atlas(&atlas_parts(&parts), &frames, &|p| fine.apply(p), d, &body, 4, 2.0, 4);
             write_atlas_cache(&ac, &a);
             a
         });

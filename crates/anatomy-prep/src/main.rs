@@ -645,6 +645,10 @@ fn add_bonehub<'m>(
             ("RADIUS", "radius"),
             ("ULNA", "ulna"),
         ] {
+            if bonehub::complete_path(dir, &format!("{bone}_{side}")).exists() {
+                println!("dirsek {side_word} {what}: kadının kendi kesitlerinden tam, dolgu yok");
+                continue;
+            }
             let i = placed
                 .iter()
                 .position(|p| p.key == format!("BH:{bone}_{side}"))

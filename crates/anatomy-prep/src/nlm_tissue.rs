@@ -178,12 +178,12 @@ pub fn read_register(path: &Path) -> Result<Similarity> {
 }
 
 /// BT'yi ızgaraya örnekler (en yakın komşu); görüş alanı / hacim dışı 0.
-pub fn sample_ct(v: &Volume, reg: &Similarity, ct: &Path) -> Result<Vec<u16>> {
+pub fn sample_ct(v: &Volume, reg: &(dyn Fn(V3) -> V3 + Sync), ct: &Path) -> Result<Vec<u16>> {
     let mut kmin = f64::MAX;
     let mut kmax = f64::MIN;
     for z in [0, v.nz - 1] {
         for (x, y) in [(0, 0), (v.w - 1, 0), (0, v.h - 1), (v.w - 1, v.h - 1)] {
-            let p = reg.apply(v.mm(x as f64, y as f64, z));
+            let p = reg(v.mm(x as f64, y as f64, z));
             kmin = kmin.min(p[2]);
             kmax = kmax.max(p[2]);
         }
@@ -195,7 +195,7 @@ pub fn sample_ct(v: &Volume, reg: &Similarity, ct: &Path) -> Result<Vec<u16>> {
     par_slices(&mut out, v.w * v.h, |z, o| {
         for y in 0..v.h {
             for x in 0..v.w {
-                let p = reg.apply(v.mm(x as f64, y as f64, z));
+                let p = reg(v.mm(x as f64, y as f64, z));
                 let (i, j, k) = (
                     (p[0] / s.spacing[0]).round(),
                     (p[1] / s.spacing[1]).round(),
@@ -575,7 +575,7 @@ pub struct ForwardMap {
 impl ForwardMap {
     pub fn build(
         fr: &Frames,
-        reg: &Similarity,
+        reg: &(dyn Fn(V3) -> V3 + Sync),
         grid: [usize; 3],
         step: usize,
         need: impl Fn(usize, usize, usize) -> bool + Sync,
@@ -605,7 +605,7 @@ impl ForwardMap {
                         }
                     }
                     out.push(if any {
-                        let lps = reg.apply([g[0] as f64 * s, g[1] as f64 * s, (g[2] + N0) as f64]);
+                        let lps = reg([g[0] as f64 * s, g[1] as f64 * s, (g[2] + N0) as f64]);
                         fr.ct_to_placed(lps)
                     } else {
                         [f64::NAN; 3]
@@ -1602,7 +1602,6 @@ mod tests {
             .join("nlm-tissue");
         // Büyük çıktılar gerçek diske (git dışı türetilmiş veri), /tmp değil.
         let derived = Path::new(DERIVED);
-        let reg = read_register(&derived.join("nlm-register.json")).unwrap();
         // /tmp paylaşımlı ve küçük (tmpfs): renk ve BT önbelleklenmez, yalnız maske bitleri (gzip).
         let v = read_rgb(&Path::new(RAW).join(crate::nlm::DIR), N0, N1, BIN).unwrap();
         println!(
@@ -1614,6 +1613,10 @@ mod tests {
             t0.elapsed().as_secs_f32()
         );
         let n = [v.w, v.h, v.nz];
+        let fine = crate::nlm::NlmToCt::read(&derived.join("nlm-ince.json"))
+            .unwrap()
+            .lattice([v.w, v.h, v.nz], BIN, N0, 4);
+        let reg = |p: V3| fine.apply(p);
         let ct = sample_ct(&v, &reg, &Path::new(RAW).join(crate::FEMALE_CT)).unwrap();
         println!("bt {:.0} sn", t0.elapsed().as_secs_f32());
         let fp = work.join("flags16.bin.gz");

@@ -551,6 +551,38 @@ fn smoothstep(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// `NlmToCt::lattice`: NLM mm -> LPS mm, üç doğrusal ara değerli.
+pub struct Lattice {
+    n: [usize; 3],
+    o: V3,
+    cell: V3,
+    p: Vec<V3>,
+}
+
+impl Lattice {
+    pub fn apply(&self, q: V3) -> V3 {
+        let u = [0, 1, 2]
+            .map(|a| ((q[a] - self.o[a]) / self.cell[a]).clamp(0.0, (self.n[a] - 1) as f64 - 1e-9));
+        let c = u.map(|v| v as usize);
+        let mut out = [0.0; 3];
+        for k in 0..8usize {
+            let d = [k & 1, (k >> 1) & 1, (k >> 2) & 1];
+            let w: f64 = (0..3)
+                .map(|a| {
+                    let t = u[a] - c[a] as f64;
+                    if d[a] == 1 { t } else { 1.0 - t }
+                })
+                .product();
+            let i = [0, 1, 2].map(|a| (c[a] + d[a]).min(self.n[a] - 1));
+            let v = self.p[i[0] + self.n[0] * (i[1] + self.n[1] * i[2])];
+            for a in 0..3 {
+                out[a] += w * v[a];
+            }
+        }
+        out
+    }
+}
+
 /// NLM mm -> BT LPS mm, bölgesel düzeltmeli.
 pub struct NlmToCt {
     pub file: NlmToCtFile,
@@ -662,6 +694,31 @@ impl NlmToCt {
             }
         }
         out
+    }
+
+    /// NLM voksel ızgarasında `step` vokselde bir hesaplanmış ileri dönüşüm: voksel başına `nlm_to_ct` bölge
+    /// sayısıyla (48) ağırlaşıyor, dönüşüm ise pürüzsüz.
+    pub fn lattice(&self, grid: [usize; 3], bin: usize, n0: usize, step: usize) -> Lattice {
+        let n = grid.map(|g| (g - 1) / step + 2);
+        let cell = [PIXEL_MM * bin as f64, PIXEL_MM * bin as f64, 1.0].map(|v| v * step as f64);
+        let o = [0.0, 0.0, n0 as f64];
+        let mut p = vec![[0.0; 3]; n[0] * n[1] * n[2]];
+        let layer = n[0] * n[1];
+        let jobs = std::sync::Mutex::new(p.chunks_mut(layer).enumerate().collect::<Vec<_>>());
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| loop {
+                    let Some((k, out)) = jobs.lock().unwrap().pop() else {
+                        return;
+                    };
+                    for (i, q) in out.iter_mut().enumerate() {
+                        let c = [i % n[0], i / n[0], k];
+                        *q = self.nlm_to_ct([0, 1, 2].map(|a| o[a] + c[a] as f64 * cell[a]));
+                    }
+                });
+            }
+        });
+        Lattice { n, o, cell, p }
     }
 
     /// LPS mm -> NLM mm (sabit nokta yinelemesi; düzeltmeler küçük).
