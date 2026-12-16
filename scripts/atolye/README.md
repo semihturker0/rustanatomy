@@ -8,7 +8,8 @@ Sıra: **dene** (bir iki kas, ~1 dk) -> beğenince **tam** (bütün hat, ölçü
 | `scripts/atolye/tam.sh <ad>` | Tam hat + simetri + karne + özet + çizimler. Ana modele dokunmaz |
 | `scripts/atolye/yayinla.sh <ad>` | O hattı `assets/`'e koyar, eskisini yedekler. Commit atmaz |
 | `python scripts/atolye/inceleme/sunucu.py` | Kesit inceleme sayfası (127.0.0.1:8093): etiket denetimi, hata oranı |
-| `scripts/atolye/ustkol/kos.sh` | Üst kol ve omuz kaslarını kesitlerden baştan ayırır (`ustkol/README.md`) |
+| `scripts/atolye/onkol/kos.sh` | Ön kol kaslarını kesitlerden baştan ayırır, n < 1600 (`onkol/README.md`) |
+| `scripts/atolye/ustkol/kos.sh` | Üst kol ve omuz kaslarını kesitlerden baştan ayırır; önce `onkol` (`ustkol/README.md`) |
 
 - Çıktılar `data/raw/atolye/` altında (git dışı): `dene/`, `hat/<ad>/`, `yayin/` (karşılaştırmanın "önce"si), `yedek/`, `inceleme/`.
 - Makineye özel yollar `data/raw/atolye/ayar.env` içinde: `ATOLYE_PYTHON` (numpy, scipy, scikit-image, Pillow),

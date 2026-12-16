@@ -16,8 +16,8 @@ Biceps, brachialis, triceps, coracobrachialis ve deltoid parçaları (iki kolda 
 Python: `data/raw/atolye/ayar.env` içindeki `ATOLYE_PYTHON`. Çıktılar `data/raw/atolye/ustkol/` (git dışı; `USTKOL_CIKTI` ile değişir).
 Yollar `ortak.py` içinde.
 
-**Depoda olmayan girdiler:** NLM kesitleri; ön kol bölütlemesi `onkol.npy`, `onkolsol.npy` (`USTKOL_ONKOL` klasörü); dirsek
-çalışmasının `dirsek_sag.npy` dosyası (`USTKOL_DIRSEK`). Son ikisini üreten betikler henüz depoda değil.
+**Önce `../onkol/kos.sh` çalışmış olmalı:** `onkol.npy`, `onkolsol.npy` ve `dirsek_sag.npy` oradan gelir (başka yerdeyse `USTKOL_ONKOL`
+klasörü, `USTKOL_DIRSEK` dosyası).
 
 **Tohum düzeltmek için:** `ciz.py R ham.png 1300,1350 400 240 370 380 2 2 --ham` ile bak, `tohum_R.py`'yi değiştir, `ayir.py R` çalıştır,
 aynı komutu `--ham` olmadan verip sonuca bak. Koordinat tam kesit pikselidir (0,33 mm; x kişinin soluna, y öne), n kesit no.
