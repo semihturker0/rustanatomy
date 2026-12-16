@@ -1,4 +1,5 @@
 //! Kullanım: cargo run --release -p anatomy-prep -- <raw_dir> <assets_dir>
+//! Tek kas denemesi (önbellekten, saniyeler): ... -- dene <raw_dir> <assets_dir> <çıktı_dir> FMA... | hepsi (`dene.rs`)
 //!
 //! Adımlar (Faz 1):
 //! 1. <raw_dir>/bodyparts3d/{isa,partof}_*.txt          -> adlar, kavram -> OBJ, ebeveyn
@@ -16,6 +17,7 @@ mod arm;
 mod bonehub;
 mod bp3d;
 mod cache;
+mod dene;
 mod costal;
 mod ct;
 mod fit_template;
@@ -204,8 +206,14 @@ fn bake_ao(parts: &mut [&mut ObjPart]) {
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [cmd, raw, assets, out, fmas @ ..] = args.as_slice() {
+        if cmd == "dene" {
+            return dene::run(Path::new(raw), Path::new(assets), Path::new(out), fmas);
+        }
+    }
     let [raw, out] = args.as_slice() else {
         eprintln!("kullanım: anatomy-prep <raw_dir> <assets_dir>");
+        eprintln!("          anatomy-prep dene <raw_dir> <assets_dir> <çıktı_dir> FMA... | hepsi");
         std::process::exit(2);
     };
     let raw_root = PathBuf::from(raw);
@@ -406,11 +414,22 @@ fn main() -> Result<()> {
             out.join(cache::DIR).display()
         );
         if let (true, Some(frames)) = (with_bonehub, &female_frames) {
-            add_nlm_muscles(&nlm_dir(&raw_root), frames, &mut nodes, &mut systems_of)?;
+            add_nlm_muscles(&nlm_dir(&raw_root), frames, &mut nodes, &mut systems_of, None)?;
         }
         skin_outside_report(&nodes, &systems_of, "önce");
         pull_muscles_inside_skin(&mut nodes, &systems_of);
         skin_outside_report(&nodes, &systems_of, "sonra");
+        // Bitmiş kaslar: tek kas denemesinin (`dene.rs`) komşuları ve "önce" hali.
+        cache::write_parts(
+            &out.join(cache::DIR).join(cache::FINAL),
+            nodes
+                .iter()
+                .filter(|n| systems_of.get(&n.key) == Some(&System::Muscular))
+                .filter_map(|n| {
+                    let p = n.part.as_ref()?;
+                    Some((n.key.as_str(), System::Muscular.file_stem(), &p.positions[..], &p.indices[..]))
+                }),
+        )?;
         let info: BTreeMap<&str, &hra::HraNode> =
             nodes.iter().map(|n| (n.key.as_str(), n)).collect();
 
@@ -1310,6 +1329,7 @@ fn add_nlm_muscles(
     frames: &frames::Frames,
     nodes: &mut Vec<hra::HraNode>,
     systems: &mut BTreeMap<String, System>,
+    only: Option<&BTreeSet<String>>,
 ) -> Result<BTreeSet<String>> {
     let (lp, fp) = (dir.join("labels.bin"), dir.join("nlm-ince.json"));
     if !lp.exists() || !fp.exists() {
@@ -1334,7 +1354,7 @@ fn add_nlm_muscles(
     let opts = fit_template::FitOptions::default();
     // Kabul edilenlerin şablonları (binme ölçüsünde "önce" hali).
     let mut templates: Vec<(String, Vec<[f32; 3]>, Vec<u32>)> = Vec::new();
-    let surfaces = nlm_muscles::surfaces(&labels, &map, frames);
+    let surfaces = nlm_muscles::surfaces(&labels, &map, frames, only);
     // Ağır hesap kas başına paralel; düğümlere uygulama aşağıda tek iş parçacığında, yüzeylerin sırasıyla.
     let outcomes = {
         let nodes: &[hra::HraNode] = nodes;
@@ -2190,6 +2210,7 @@ mod tests {
             &frames,
             &mut nodes,
             &mut systems,
+            None,
         )
         .unwrap();
         println!("uydurulan: {}", got.len());
@@ -2892,7 +2913,7 @@ mod tests {
         let map = nlm::NlmToCt::read(&dir.join("nlm-ince.json")).unwrap();
         let mut labels = nlm_muscles::Labels::read(&dir.join("labels.bin")).unwrap();
         labels.fill_empty_slices();
-        let surf = nlm_muscles::surfaces(&labels, &map, &frames)
+        let surf = nlm_muscles::surfaces(&labels, &map, &frames, None)
             .into_iter()
             .find(|s| s.key == format!("MALE:{fma}"))
             .expect("yüzey yok");
@@ -2959,7 +2980,7 @@ mod tests {
             .collect();
         let mut systems: BTreeMap<String, System> =
             nodes.iter().map(|n| (n.key.clone(), System::Muscular)).collect();
-        add_nlm_muscles(&root.join("data/raw/nlm-vhf/derived"), &frames, &mut nodes, &mut systems).unwrap();
+        add_nlm_muscles(&root.join("data/raw/nlm-vhf/derived"), &frames, &mut nodes, &mut systems, None).unwrap();
         // Ulna ekseni (dolgulu), dirsekten bileğe; dirsek: humerusa yakın uç.
         let mut ul = v3(&bones[1].positions);
         ul.extend(v3(&bones[3].positions));
@@ -3783,7 +3804,7 @@ mod tests {
         let map = nlm::NlmToCt::read(&dir.join("nlm-ince.json")).unwrap();
         let mut labels = nlm_muscles::Labels::read(&dir.join("labels.bin")).unwrap();
         labels.fill_empty_slices();
-        let s = nlm_muscles::surfaces(&labels, &map, &frames)
+        let s = nlm_muscles::surfaces(&labels, &map, &frames, None)
             .into_iter()
             .find(|s| nlm_muscles::fma_of(&s.key) == fma)
             .expect("etiket yok");
@@ -3925,7 +3946,7 @@ mod tests {
             100,
         );
         let (mut nodes, mut systems) = (Vec::new(), BTreeMap::new());
-        let got = add_nlm_muscles(&dir, &frames, &mut nodes, &mut systems).unwrap();
+        let got = add_nlm_muscles(&dir, &frames, &mut nodes, &mut systems, None).unwrap();
         assert!(got.is_empty() && nodes.is_empty());
         // 30^3 hacimde r 8 voksel küre, etiket `MALE:FMA1`.
         let n = 30;
@@ -3957,7 +3978,7 @@ mod tests {
         // Şablon: hedef yüzeyin merkezinde 7 mm'lik küre (erkekten uyarlanmış kas yerine).
         let labels = nlm_muscles::Labels::read(&dir.join("labels.bin")).unwrap();
         let map = nlm::NlmToCt::read(&dir.join("nlm-ince.json")).unwrap();
-        let surf = &nlm_muscles::surfaces(&labels, &map, &frames)[0];
+        let surf = &nlm_muscles::surfaces(&labels, &map, &frames, None)[0];
         let c = surf.positions.iter().fold([0f32; 3], |a, p| {
             [0, 1, 2].map(|i| a[i] + p[i] / surf.positions.len() as f32)
         });
@@ -3988,7 +4009,7 @@ mod tests {
             part: Some(template),
         });
         systems.insert("MALE:FMA1".into(), System::Muscular);
-        let got = add_nlm_muscles(&dir, &frames, &mut nodes, &mut systems).unwrap();
+        let got = add_nlm_muscles(&dir, &frames, &mut nodes, &mut systems, None).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert!(!systems.contains_key("MALE:FMA1"));
         assert_eq!(got, BTreeSet::from(["FMA1".to_owned()]));

@@ -6,3 +6,4 @@
 /assets/fonts/
 /assets/debug/
 dist/
+__pycache__/

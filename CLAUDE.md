@@ -23,6 +23,8 @@ Hedef: tarayıcıda ve eski cihazlarda hafif, hızlı; öğrenciye yönelik.
 
 ## Komutlar
 - `cargo test` · `bash scripts/fetch-data.sh` · `cargo run --release -p anatomy-prep -- data/raw assets` (~1 dk)
+- Kas işleri (`scripts/atolye/README.md`): `dene.sh "left deltoid"` (tek kas, ~1 dk) -> `tam.sh <ad>` (tam hat + ölçü + çizim)
+  -> `yayinla.sh <ad>`. Ölçüye güvenme, resme bak.
 - Görüntüleyici: `cargo run -p rustanatomy` (masaüstü) · `cd crates/rustanatomy && trunk serve` (web)
 - Görsel denetim (ekran/GPU yok): `LAVAPIPE_DIR=... scripts/snapshot.sh out.png --layers skeletal` (bkz. snapshot.rs)
 

@@ -1,0 +1,11 @@
+# Atölye betiklerinin ortak ayarı. Makineye özel yollar git dışı `data/raw/atolye/ayar.env` dosyasından gelir.
+KOK="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BETIK="$KOK/scripts/atolye"
+ATOLYE="$KOK/data/raw/atolye"
+[ -f "$ATOLYE/ayar.env" ] && . "$ATOLYE/ayar.env"
+PY="${ATOLYE_PYTHON:-python3}"
+BLENDER="${ATOLYE_BLENDER:-blender}"
+HEDEF="${CARGO_TARGET_DIR:-$KOK/target}/release/anatomy-prep"
+NLM="${RUSTANATOMY_NLM_DIR:-$KOK/data/raw/nlm-vhf/derived}"
+export RUSTANATOMY_NLM_DIR="$NLM"
+cd "$KOK"

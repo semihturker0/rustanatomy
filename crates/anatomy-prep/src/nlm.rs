@@ -611,12 +611,10 @@ impl NlmToCt {
             (lo, hi) = ([0.0; 3], [1.0; 3]);
         }
         let (lo, hi) = (lo.map(|v| v - 150.0), hi.map(|v| v + 150.0));
-        let mut fields = vec![DistField::new(&file.torso_anchors, lo, hi)];
-        fields.extend(
-            file.limbs
-                .iter()
-                .map(|l| DistField::new(&l.anchors, lo, hi)),
-        );
+        // Bölge başına uzaklık alanı (~50 bölge): birbirinden bağımsız, paralel.
+        let anchors: Vec<&Vec<V3>> =
+            std::iter::once(&file.torso_anchors).chain(file.limbs.iter().map(|l| &l.anchors)).collect();
+        let fields = crate::par::map(&anchors, |a| a.len(), |a| DistField::new(a, lo, hi));
         NlmToCt {
             global: file.global.sim(),
             upper: file.torso_upper.sim(),

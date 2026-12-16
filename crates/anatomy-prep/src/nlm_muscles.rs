@@ -309,9 +309,21 @@ fn bounds(labels: &Labels) -> Vec<Option<([usize; 3], [usize; 3])>> {
     b
 }
 
-/// Tüm etiketlerin yüzeyleri, yerleştirilmiş çerçevede. 4 iş parçacığı.
-pub fn surfaces(labels: &Labels, map: &NlmToCt, frames: &Frames) -> Vec<MuscleSurface> {
-    let b = bounds(labels);
+/// Etiketlerin yüzeyleri, yerleştirilmiş çerçevede. 4 iş parçacığı. `only`: yalnız bu FMA'lar (`None`: hepsi).
+pub fn surfaces(
+    labels: &Labels,
+    map: &NlmToCt,
+    frames: &Frames,
+    only: Option<&std::collections::BTreeSet<String>>,
+) -> Vec<MuscleSurface> {
+    let mut b = bounds(labels);
+    if let Some(only) = only {
+        for (l, key) in labels.keys.iter().enumerate() {
+            if !only.contains(fma_of(key)) {
+                b[l + 1] = None;
+            }
+        }
+    }
     let s = map.global().scale;
     let vox_mm3 = (PIXEL_MM * labels.bin as f64 * s).powi(2) * s;
     let jobs = std::sync::Mutex::new((1..b.len()).rev().collect::<Vec<usize>>());
@@ -662,7 +674,7 @@ mod tests {
             println!("yazıldı: {out}");
         }
         l.fill_empty_slices();
-        let surf = surfaces(&l, &map, &frames);
+        let surf = surfaces(&l, &map, &frames, None);
         let mut ratios = Vec::new();
         for s in &surf {
             let src = parts.iter().find(|p| p.key == s.key).unwrap();

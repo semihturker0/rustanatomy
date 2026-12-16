@@ -5,9 +5,6 @@
 //! u32 uzunluk + UTF-8 anahtar, u32 uzunluk + sistem adı (`System::file_stem`), u32 köşe sayısı + f32 x 3 köşe
 //! (yerleştirilmiş çerçeve, glTF metre), u32 indeks sayısı + u32 indeksler.
 
-// `read_parts` adım 3c (NLM kasları) içindir; hatta şimdilik yalnız yazılıyor.
-#![allow(dead_code)]
-
 use anyhow::{ensure, Context, Result};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -15,6 +12,8 @@ use std::path::Path;
 pub const DIR: &str = "debug";
 pub const PARTS: &str = "female-parts.bin";
 pub const FRAMES: &str = "frames.json";
+/// Bitmiş kaslar (NLM uydurması ve deri içine çekmeden sonra, sadeleştirmeden önce). `dene.rs` komşu ve "önce" olarak okur.
+pub const FINAL: &str = "female-kaslar-son.bin";
 
 pub struct CachedPart {
     pub key: String,

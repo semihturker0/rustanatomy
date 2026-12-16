@@ -184,8 +184,10 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     - Uzman onayı bekleyen: bütün kas adları, özellikle FCR/PL/FDS; olası üçüncü biceps başı (brachialise katıldı).
     - Açık: yerleştirme kasları ortanca 1,18 kat şişiriyor, deri içine çekme bazılarını eziyor; n 1600 birleşiminde alan
       basamağı; n 1488-1499 ara değerleme, sağ BR n 1468-1490 yapay köprü.
+    Atölye (16 Ara 2026, `scripts/atolye/`): tek kas denemesi (`dene.rs`, önbellekten; 112/112 kas tam hatla bayt bayt aynı),
+    tek komutla tam hat + simetri + karne + çizim, kesit inceleme sayfası.
     **Kalınan yer / sıradaki:** (1) deltoid yüzeyi; (2) yerleştirme/çekme hacim hatası; (3) boyun ve sırt kaslarında sol-sağ
-    hacim farkı; (4) uzman denetimi; (5) Python betiklerini derleyip depoya almak.
+    hacim farkı; (4) uzman denetimi; (5) kesit bölütleme betiklerini (Python) derleyip depoya almak.
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).
