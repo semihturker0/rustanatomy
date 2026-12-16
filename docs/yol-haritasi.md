@@ -172,9 +172,20 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
     - `frames.rs`: çift kuaterniyon; ön kol dokusu dirsekten bileğe giderek burulur (`Forearm`).
     - Sonuç: erkek kas binmesi ortanca %15,0 -> %11,7, ham kalan parça 76 -> 69, deri dışı el %47 -> %0, parmak
       %14-15. `NLM:` 102 -> 98 (4 ön kol kası yeni burulmada elendi), NLM binme %8,1.
-    **Kalınan yer / sıradaki:** (1) dirsek çevresi: ön kol kaslarının üst uçları orada dağılıyor, üst kolla birleşim
-    kopuk; (2) tendonlar; (3) erkekten kalan kaslarda binme, baş-boyun; (4) Python betiklerini
-    (`hizalama-v2/betik/`) derleyip depoya almak.
+    Dirsek, tendonlar, üst kol YAPILDI (16 Ara 2026, hat10): `NLM:` 98 -> 112 kas, NLM binme ortanca %8,1 (aynı).
+    - Dirsekteki dağınıklığın nedeni `Frames::weights`: gövdeye yaslı ön kol 9-11. kaburgalardan ağırlık alıyordu. Ön kol
+      dokusu artık gövde kemiklerinden ağırlık almaz, dirsek geçiş bandı genişledi; kaslar humerustaki başlangıçlarına uzatıldı.
+    - Tendonlar kesitlerde görüldükleri yere kadar (iki elde bileği geçer); parmak dalları, EPL ucu, PL tendonu yok.
+    - Üst kol: biceps, brachialis, triceps, coracobrachialis kadının kesitinden doğrudan yüzeyle. Deltoidde doğrudan yüzey
+      parçalı çıktı, kullanılmadı: klavikular parça şablonla uydurulmuş, akromiyal ve spinal parçalar erkekten.
+    - Eski "PL" etiketi FCR'nin bir parçasıydı, düzeltildi. Doğrudan yüzey varsa şablondan önce o kullanılır.
+    - Hat ~13 dk -> ~4 dk (`icp.rs`, `par.rs`); hızlandırma tek başına hat8 ile bayt bayt aynı çıktıyı verdi.
+    - Yukarıdaki "4 ön kol kası elendi" notu yanlıştı: hat6-hat8 farkı gövde, omuz ve el kaslarındaydı.
+    - Uzman onayı bekleyen: bütün kas adları, özellikle FCR/PL/FDS; olası üçüncü biceps başı (brachialise katıldı).
+    - Açık: yerleştirme kasları ortanca 1,18 kat şişiriyor, deri içine çekme bazılarını eziyor; n 1600 birleşiminde alan
+      basamağı; n 1488-1499 ara değerleme, sağ BR n 1468-1490 yapay köprü.
+    **Kalınan yer / sıradaki:** (1) deltoid yüzeyi; (2) yerleştirme/çekme hacim hatası; (3) boyun ve sırt kaslarında sol-sağ
+    hacim farkı; (4) uzman denetimi; (5) Python betiklerini derleyip depoya almak.
   - [x] kostal kıkırdaklar 1-10 kadının kendi BT'sinden (13 Ara 2026; `costal.rs`): eşik + orta hat + yarışmalı
     büyütme; `CT:<FMA>`. Erkekten kıkırdak artık alınmaz. HRA sternum/manubrium kopyası kaldırıldı (BoneHub
     sternumuyla üst üste biniyordu).

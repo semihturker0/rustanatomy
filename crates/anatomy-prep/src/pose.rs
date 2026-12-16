@@ -324,9 +324,9 @@ pub fn solve(
         let (a, b, c) = parts(x);
         a + b + c
     };
-    let mut best: Option<(f64, X)> = None;
-    let mut seen = Vec::new();
-    for start in [-90.0, -45.0, 0.0, 45.0, 90.0] {
+    // Başlangıçlar birbirinden bağımsız, paralel; seçim aşağıda sırayla (eşitlikte ilk kazanır).
+    let starts = [-90.0, -45.0, 0.0, 45.0, 90.0];
+    let found: Vec<(f64, X)> = crate::par::map(&starts, |_| 1, |&start| {
         let mut x: X = [0.0, 0.0, 0.0, straight - 15.0 * straight.signum(), start, 0.0, 0.0, 0.0];
         let mut c = cost(&x);
         let mut step = 16.0;
@@ -347,6 +347,11 @@ pub fn solve(
                 step *= 0.5;
             }
         }
+        (c, x)
+    });
+    let mut best: Option<(f64, X)> = None;
+    let mut seen = Vec::new();
+    for (start, (c, x)) in starts.iter().zip(found) {
         seen.push(format!("{start:+.0}°->{:.0}° ({:.1})", x[4], c.sqrt() * 1000.0));
         if best.is_none_or(|b| c < b.0) {
             best = Some((c, x));

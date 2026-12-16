@@ -181,9 +181,14 @@ impl SkinField {
     }
 
     /// Bir ağı deri içine çeker (14 Ara 2026; kollar katı taşındığı için omuz/el/ön kol kasları deriden
-    /// taşıyordu). Derinin `margin` içinde olmayan köşe içe doğru o kadar itilir; itme ağ üzerinde komşulara
-    /// azalarak yayılır (`iters` tur, tur başına 0,85 sönüm), dikişler kaynaklı. `max_out`'tan daha dışarıdaki köşeye
-    /// dokunulmaz (orada başka bir hata var). Dönen: itilen köşe sayısı.
+    /// taşıyordu). Dönen: derinin `margin` içinde olmayan köşe sayısı.
+    ///
+    /// Taşma kasın kalınlığına yayılır (16 Ara 2026): bir köşenin 3 cm çevresindeki en büyük taşma e ise derinlik
+    /// [margin - e, margin + 2e] aralığı [margin, margin + 2e]'ye doğrusal sıkışır, daha derini yerinde kalır. Önce
+    /// bütün taşan köşeler aynı `margin` kabuğuna yapışıyordu: ince yüzeysel kaslar eziliyor (sağ anconeus 11,8 ->
+    /// 4,8 cm³), komşuların yüzeyleri çakışıp yamalı görünüyordu. `iters` tur komşu ortalaması itmeyi yumuşatır, sonra
+    /// hâlâ sığ kalan köşe `margin`'e çekilir. `max_out`'tan daha dışarıdaki köşeye dokunulmaz (orada başka bir hata
+    /// var).
     pub fn pull_inside(&self, positions: &mut [[f32; 3]], indices: &[u32], margin: f64, max_out: f64, iters: usize) -> usize {
         let mut ids = std::collections::HashMap::new();
         let canon: Vec<usize> = positions
@@ -200,18 +205,32 @@ impl SkinField {
                 rep[*c] = v;
             }
         }
-        let mut need: Vec<Option<V3>> = vec![None; n];
-        for c in 0..n {
-            let p = positions[rep[c]].map(f64::from);
-            let (d, dir) = self.depth_inward(p);
-            if d < margin && d > -max_out {
-                need[c] = Some(mul(dir, margin - d));
-            }
-        }
-        let pushed = need.iter().filter(|x| x.is_some()).count();
+        let pts: Vec<V3> = rep.iter().map(|v| positions[*v].map(f64::from)).collect();
+        let field: Vec<(f64, V3)> = pts.iter().map(|p| self.depth_inward(*p)).collect();
+        let over: Vec<(V3, f64)> = (0..n)
+            .filter(|c| field[*c].0 < margin && field[*c].0 > -max_out)
+            .map(|c| (pts[c], margin - field[c].0))
+            .collect();
+        let pushed = over.len();
         if pushed == 0 {
             return 0;
         }
+        const REACH: f64 = 0.03;
+        let moves: Vec<bool> = field.iter().map(|f| f.0 > -max_out).collect();
+        let mut disp: Vec<V3> = (0..n)
+            .map(|c| {
+                let (d, dir) = field[c];
+                // Çevredeki en büyük taşma, uzaklıkla sönerek.
+                let e = over
+                    .iter()
+                    .map(|(q, e)| e * (1.0 - crate::icp::dist2(pts[c], *q) / (REACH * REACH)))
+                    .fold(0.0, f64::max);
+                if !moves[c] || d >= margin + 2.0 * e {
+                    return [0.0; 3];
+                }
+                mul(dir, (margin + 2.0 * e - d) / 3.0)
+            })
+            .collect();
         let mut nb: Vec<Vec<usize>> = vec![Vec::new(); n];
         for t in indices.as_chunks::<3>().0 {
             let c = t.map(|i| canon[i as usize]);
@@ -222,24 +241,22 @@ impl SkinField {
                 }
             }
         }
-        let mut disp: Vec<V3> = need.iter().map(|x| x.unwrap_or([0.0; 3])).collect();
         for _ in 0..iters {
-            let next: Vec<V3> = (0..n)
+            disp = (0..n)
                 .map(|c| {
-                    if let Some(r) = need[c] {
-                        return r;
-                    }
-                    if nb[c].is_empty() {
+                    if !moves[c] || nb[c].is_empty() {
                         return disp[c];
                     }
-                    let mut acc = disp[c];
-                    for &o in &nb[c] {
-                        acc = add(acc, disp[o]);
-                    }
-                    mul(acc, 0.85 / (nb[c].len() + 1) as f64)
+                    let sum = nb[c].iter().fold([0.0; 3], |s, o| add(s, disp[*o]));
+                    add(mul(disp[c], 0.5), mul(sum, 0.5 / nb[c].len() as f64))
                 })
                 .collect();
-            disp = next;
+        }
+        for c in (0..n).filter(|c| moves[*c]) {
+            let (d, dir) = self.depth_inward(add(pts[c], disp[c]));
+            if d < margin {
+                disp[c] = add(disp[c], mul(dir, margin - d));
+            }
         }
         for (v, p) in positions.iter_mut().enumerate() {
             let d = disp[canon[v]];

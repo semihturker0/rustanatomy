@@ -30,6 +30,7 @@ mod nlm;
 mod nlm_muscles;
 mod nlm_tissue;
 mod overlap;
+mod par;
 mod pose;
 mod obj;
 mod simplify;
@@ -1222,6 +1223,88 @@ fn direct_surface(
     }))
 }
 
+/// Bir NLM yüzeyinin ağır hesabı (`nlm_muscle_outcome`); düğümlere `add_nlm_muscles` uygular. `ni`: şablon düğümü.
+enum NlmOutcome {
+    Stretched { dropped: usize, tris: usize },
+    NoTemplate,
+    EmptyTemplate,
+    Fitted { ni: usize, pos: Vec<icp::V3>, rep: fit_template::FitReport },
+    /// Uyum kabul edilmedi.
+    Misfit { ni: usize, rep: fit_template::FitReport },
+    /// Elle tohumlanmış kesit yüzeyi (`direct_surface`), şablonsuz.
+    Direct { ni: usize, part: Result<ObjPart> },
+    DirectStretched { dropped: usize, tris: usize },
+}
+
+/// Aynı kasın erkekten uyarlanmış hali (`MALE:<FMA>`): NLM uydurmasının şablonu.
+fn nlm_template(nodes: &[hra::HraNode], fma: &str) -> Option<usize> {
+    let male_key = format!("MALE:{fma}");
+    nodes.iter().position(|n| n.key == male_key)
+}
+
+/// Yüzeyin şablona uydurulması. Yalnız okur; kaslar birbirinden bağımsız, paralel çağrılır.
+fn nlm_muscle_outcome(
+    s: &nlm_muscles::MuscleSurface,
+    nodes: &[hra::HraNode],
+    dir: &Path,
+    map: &nlm::NlmToCt,
+    frames: &frames::Frames,
+    opts: &fit_template::FitOptions,
+) -> NlmOutcome {
+    let fma = nlm_muscles::fma_of(&s.key);
+    // Kadının kesitinden elle tohumlanmış yüzeyi (tendonuyla) varsa önce o: şablonun tendonu erkeğin, aşağıdaki gerilme
+    // elemesi de etiket yüzeyine bakıyor, bu yüzeye değil. Aynı ölçü burada daha sıkı (binde 1); geçmezse erkekten kalır.
+    if let Some(ni) = nlm_template(nodes, fma) {
+        match direct_surface(dir, fma, map, frames).transpose() {
+            Some(Ok(part)) => {
+                let (_, dropped) = nlm_muscles::drop_stretched(&part.positions, &part.indices, 0.02);
+                let tris = part.indices.len() / 3;
+                if dropped * 1000 > tris {
+                    return NlmOutcome::DirectStretched { dropped, tris };
+                }
+                return NlmOutcome::Direct { ni, part: Ok(part) };
+            }
+            Some(e) => return NlmOutcome::Direct { ni, part: e },
+            None => {}
+        }
+    }
+    // Hedef: gerilmemiş üçgenlerin köşeleri (frames'in katlandığı yerler dışarıda).
+    let (kept, dropped) = nlm_muscles::drop_stretched(&s.positions, &s.indices, 0.02);
+    let tris = s.indices.len() / 3;
+    if dropped * 100 > tris {
+        return NlmOutcome::Stretched { dropped, tris };
+    }
+    let Some(ni) = nlm_template(nodes, fma) else {
+        return NlmOutcome::NoTemplate;
+    };
+    let Some(tpl) = nodes[ni].part.as_ref() else {
+        return NlmOutcome::EmptyTemplate;
+    };
+    let mut used = vec![false; s.positions.len()];
+    for i in &kept {
+        used[*i as usize] = true;
+    }
+    let tn = simplify::normals(&s.positions, &kept);
+    let (target, target_n): (Vec<icp::V3>, Vec<icp::V3>) = s
+        .positions
+        .iter()
+        .zip(&tn)
+        .zip(&used)
+        .filter(|(_, u)| **u)
+        .map(|((p, n), _)| (p.map(f64::from), n.map(f64::from)))
+        .unzip();
+    let mut pos: Vec<icp::V3> = tpl.positions.iter().map(|p| p.map(f64::from)).collect();
+    let rep = fit_template::fit(&mut pos, &tpl.indices, &target, &target_n, opts);
+    // Kabul: şablon hedefe yakın, hedef şablonca kapsanmış, hacim makul.
+    if rep.fwd_after_mm > 2.5
+        || rep.back_after_mm > 5.0
+        || !(0.5..=2.0).contains(&rep.volume_ratio)
+    {
+        return NlmOutcome::Misfit { ni, rep };
+    }
+    NlmOutcome::Fitted { ni, pos, rep }
+}
+
 fn add_nlm_muscles(
     dir: &Path,
     frames: &frames::Frames,
@@ -1251,46 +1334,43 @@ fn add_nlm_muscles(
     let opts = fit_template::FitOptions::default();
     // Kabul edilenlerin şablonları (binme ölçüsünde "önce" hali).
     let mut templates: Vec<(String, Vec<[f32; 3]>, Vec<u32>)> = Vec::new();
-    for s in nlm_muscles::surfaces(&labels, &map, frames) {
+    let surfaces = nlm_muscles::surfaces(&labels, &map, frames);
+    // Ağır hesap kas başına paralel; düğümlere uygulama aşağıda tek iş parçacığında, yüzeylerin sırasıyla.
+    let outcomes = {
+        let nodes: &[hra::HraNode] = nodes;
+        par::map(
+            &surfaces,
+            |s| s.positions.len(),
+            |s| nlm_muscle_outcome(s, nodes, dir, &map, frames, &opts),
+        )
+    };
+    for (s, outcome) in surfaces.iter().zip(outcomes) {
         let fma = nlm_muscles::fma_of(&s.key).to_owned();
-        // Hedef: gerilmemiş üçgenlerin köşeleri (frames'in katlandığı yerler dışarıda).
-        let (kept, stretched) = nlm_muscles::drop_stretched(&s.positions, &s.indices, 0.02);
-        let tris = s.indices.len() / 3;
-        if stretched * 100 > tris {
-            rejected.push(format!("{fma} gerilmiş {stretched}/{tris}"));
-            continue;
-        }
-        let mut used = vec![false; s.positions.len()];
-        for i in &kept {
-            used[*i as usize] = true;
-        }
-        let tn = simplify::normals(&s.positions, &kept);
-        let (target, target_n): (Vec<icp::V3>, Vec<icp::V3>) = s
-            .positions
-            .iter()
-            .zip(&tn)
-            .zip(&used)
-            .filter(|(_, u)| **u)
-            .map(|((p, n), _)| (p.map(f64::from), n.map(f64::from)))
-            .unzip();
-        // Şablon: aynı kasın erkekten uyarlanmış hali.
-        let male_key = format!("MALE:{fma}");
-        let Some(ni) = nodes.iter().position(|n| n.key == male_key) else {
-            rejected.push(format!("{fma} şablon yok"));
-            continue;
+        // Aynı kasın önceki yüzeyi şablonu aldıysa bu yüzeyin hesabı geçersiz: güncel düğümlerle yeniden.
+        let outcome = match outcome {
+            NlmOutcome::Fitted { ni, .. } | NlmOutcome::Misfit { ni, .. } | NlmOutcome::Direct { ni, .. }
+                if nlm_template(nodes, &fma) != Some(ni) =>
+            {
+                nlm_muscle_outcome(s, nodes, dir, &map, frames, &opts)
+            }
+            o => o,
         };
-        let Some(tpl) = nodes[ni].part.as_ref() else {
-            continue;
-        };
-        let mut pos: Vec<icp::V3> = tpl.positions.iter().map(|p| p.map(f64::from)).collect();
-        let rep = fit_template::fit(&mut pos, &tpl.indices, &target, &target_n, &opts);
-        // Kabul: şablon hedefe yakın, hedef şablonca kapsanmış, hacim makul.
-        if rep.fwd_after_mm > 2.5
-            || rep.back_after_mm > 5.0
-            || !(0.5..=2.0).contains(&rep.volume_ratio)
-        {
-            // Kadının kesitinde zarlarından elle tohumlanmış yüzeyi varsa erkek şablon gerekmez (15 Ara 2026).
-            if let Some(part) = direct_surface(dir, &fma, &map, frames)? {
+        let (ni, pos, rep) = match outcome {
+            NlmOutcome::Stretched { dropped, tris } => {
+                rejected.push(format!("{fma} gerilmiş {dropped}/{tris}"));
+                continue;
+            }
+            NlmOutcome::NoTemplate => {
+                rejected.push(format!("{fma} şablon yok"));
+                continue;
+            }
+            NlmOutcome::EmptyTemplate => continue,
+            NlmOutcome::DirectStretched { dropped, tris } => {
+                rejected.push(format!("{fma} kesit yüzeyi gerilmiş {dropped}/{tris}"));
+                continue;
+            }
+            NlmOutcome::Direct { ni, part } => {
+                let part = part?;
                 direct.push(fma.clone());
                 let key = format!("NLM:{fma}");
                 let node = &mut nodes[ni];
@@ -1302,12 +1382,15 @@ fn add_nlm_muscles(
                 fmas.insert(fma);
                 continue;
             }
-            rejected.push(format!(
-                "{fma} uyum {:.1}/{:.1} mm hacim {:.2}",
-                rep.fwd_after_mm, rep.back_after_mm, rep.volume_ratio
-            ));
-            continue;
-        }
+            NlmOutcome::Misfit { rep, .. } => {
+                rejected.push(format!(
+                    "{fma} uyum {:.1}/{:.1} mm hacim {:.2}",
+                    rep.fwd_after_mm, rep.back_after_mm, rep.volume_ratio
+                ));
+                continue;
+            }
+            NlmOutcome::Fitted { ni, pos, rep } => (ni, pos, rep),
+        };
         let key = format!("NLM:{fma}");
         let node = &mut nodes[ni];
         let mut part = node.part.take().unwrap();

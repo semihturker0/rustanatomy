@@ -691,4 +691,134 @@ mod tests {
             );
         }
     }
+
+    /// Önbellekteki dönüşüm; `NLM_DROP_BONES=RIB,THORACIC`: o kemiklerin örnekleri çıkarılır (gerilmeyi hangi kemiğin
+    /// yaptığını ayırmak için).
+    fn test_frames(dbg: &Path) -> Frames {
+        let mut ff = Frames::read(&dbg.join(crate::cache::FRAMES)).unwrap().to_file();
+        if let Ok(d) = std::env::var("NLM_DROP_BONES") {
+            let drop: Vec<bool> = ff.bones.iter().map(|b| d.split(',').any(|k| b.key.contains(k))).collect();
+            ff.samples.retain(|s| !drop[s.0 as usize]);
+        }
+        Frames::from_file(ff)
+    }
+
+    /// Gerilmiş üçgenler nerede (NLM kesit no, kemik ağırlıkları); etiket yüzeyi ve elle tohumlanmış yüzey ayrı ayrı.
+    /// `NLM_DIR=<labels.bin, nlm-ince.json, nlm-yuzey> NLM_FMAS=FMA38461,... cargo test --release -p anatomy-prep --
+    /// --ignored nlm_stretch_where --nocapture` (`assets/debug/frames.json` okunur).
+    #[test]
+    #[ignore]
+    fn nlm_stretch_where() {
+        let dir = std::path::PathBuf::from(std::env::var("NLM_DIR").unwrap());
+        let want = std::env::var("NLM_FMAS").unwrap();
+        let dbg = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/debug"));
+        let frames = test_frames(dbg);
+        let map = NlmToCt::read(&dir.join("nlm-ince.json")).unwrap();
+        let mut l = Labels::read(&dir.join("labels.bin")).unwrap();
+        l.fill_empty_slices();
+        let b = bounds(&l);
+        for fma in want.split(',') {
+            let show = |ad: &str, nlm: &[V3], idx: &[u32]| {
+                let lps: Vec<V3> = nlm.iter().map(|p| map.nlm_to_ct(*p)).collect();
+                let pos: Vec<[f32; 3]> = lps.iter().map(|p| frames.ct_to_placed(*p).map(|v| v as f32)).collect();
+                let (kept, d) = drop_stretched(&pos, idx, 0.02);
+                let good: std::collections::HashSet<[u32; 3]> = kept.as_chunks::<3>().0.iter().copied().collect();
+                println!("{fma} {ad}: gerilmiş {d}/{}", idx.len() / 3);
+                let mut h = std::collections::BTreeMap::new();
+                for t in idx.as_chunks::<3>().0.iter().filter(|t| !good.contains(*t)) {
+                    let p = nlm[t[0] as usize];
+                    let w = frames.raw_weights(crate::ct::lps_mm_to_raw(lps[t[0] as usize]).map(f64::from));
+                    let e = h.entry((p[2] / 5.0) as i64 * 5).or_insert((0usize, [0.0; 2], String::new()));
+                    e.0 += 1;
+                    e.1 = [e.1[0] + p[0] / PIXEL_MM, e.1[1] + p[1] / PIXEL_MM];
+                    e.2 = w.iter().take(4).map(|(k, v)| format!("{k} {v:.2}")).collect::<Vec<_>>().join(" ");
+                }
+                for (n, (c, s, w)) in h {
+                    println!("   n {n}-{}: {c} üçgen, piksel ({:.0},{:.0}), {w}", n + 4, s[0] / c as f64, s[1] / c as f64);
+                }
+            };
+            let k = l.keys.iter().position(|k| fma_of(k) == fma).unwrap() + 1;
+            if let Some((lo, hi)) = b[k] {
+                let (pos, idx, vox, dr) = label_surface(&l, k as u16, lo, hi);
+                let nlm: Vec<V3> = pos.iter().map(|p| l.mm(*p)).collect();
+                println!("{fma} etiket n {}-{}, {vox} voksel, adacık {dr:?}", lo[2] + l.n0, hi[2] + l.n0);
+                show("etiket (sadeleştirilmemiş)", &nlm, &idx);
+            }
+            let f = dir.join("nlm-yuzey").join(format!("{fma}.stl"));
+            if f.exists() {
+                let raw = crate::stl::parse(fma, &std::fs::read(&f).unwrap()).unwrap();
+                let (pos, idx) = crate::simplify::weld(&raw.positions, &raw.indices);
+                let nlm: Vec<V3> = pos.iter().map(|p| [-p[0], p[2], p[1]].map(|v| f64::from(v) * 1000.0)).collect();
+                show("doğrudan", &nlm, &idx);
+            }
+        }
+    }
+
+    /// İnce yapılar (tendon) hatta bozuluyor mu: `nlm-yuzey/*.stl` -> `direct_surface` (kaynak + sadeleştirme +
+    /// yerleştirme) -> deri içine çekme. Kas başına üçgen, gerilmiş üçgen, kapalı hacim ve itilen köşe; `TENDON_OUT`
+    /// verilirse iki aşamanın STL'leri ve kol kemikleri (önbellekten) oraya yazılır.
+    /// `NLM_DIR=... [NLM_DROP_BONES=RIB] [TENDON_OUT=...] cargo test --release -p anatomy-prep -- --ignored
+    /// nlm_direct_stages --nocapture`
+    #[test]
+    #[ignore]
+    fn nlm_direct_stages() {
+        let dir = std::path::PathBuf::from(std::env::var("NLM_DIR").unwrap());
+        let out = std::env::var("TENDON_OUT").ok().map(std::path::PathBuf::from);
+        let dbg = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/debug"));
+        let frames = test_frames(dbg);
+        let parts = crate::cache::read_parts(&dbg.join(crate::cache::PARTS)).unwrap();
+        let map = NlmToCt::read(&dir.join("nlm-ince.json")).unwrap();
+        let skin = parts.iter().find(|p| p.key == "HRA:VH_F_skin").unwrap();
+        let field = crate::arm::SkinField::new(&crate::obj::ObjPart {
+            positions: skin.positions.clone(),
+            indices: skin.indices.clone(),
+            ..Default::default()
+        });
+        let stl = |name: &str, pos: &[[f32; 3]], idx: &[u32]| {
+            let Some(o) = &out else { return };
+            let mut b = vec![0u8; 80];
+            b.extend_from_slice(&((idx.len() / 3) as u32).to_le_bytes());
+            for t in idx.as_chunks::<3>().0 {
+                b.extend_from_slice(&[0; 12]);
+                for i in t {
+                    for v in pos[*i as usize] {
+                        b.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+                b.extend_from_slice(&[0; 2]);
+            }
+            std::fs::write(o.join(format!("{name}.stl")), b).unwrap();
+        };
+        if let Some(o) = &out {
+            std::fs::create_dir_all(o).unwrap();
+            for p in &parts {
+                let arm = ["ULNA", "RADIUS", "HUMERUS", "METACARPAL", "HAND"].iter().any(|k| p.key.contains(k));
+                let carpal = ["SCAPHOID", "LUNATE", "TRIQ", "PISI", "TRAPEZ", "CAPIT", "HAMATE"];
+                if p.key.starts_with("BH:") && (arm || carpal.iter().any(|k| p.key.contains(k))) {
+                    stl(&p.key.replace(':', "_"), &p.positions, &p.indices);
+                }
+            }
+            stl("deri", &skin.positions, &skin.indices);
+        }
+        let mut files: Vec<_> = std::fs::read_dir(dir.join("nlm-yuzey")).unwrap().map(|e| e.unwrap().path()).collect();
+        files.sort();
+        for f in files {
+            let fma = f.file_stem().unwrap().to_string_lossy().into_owned();
+            let raw = crate::stl::parse(&fma, &std::fs::read(&f).unwrap()).unwrap();
+            let v0 = crate::simplify::volume(&raw.positions, &raw.indices).abs() * 1e6;
+            let mut p = crate::direct_surface(&dir, &fma, &map, &frames).unwrap().unwrap();
+            let (_, stretched) = drop_stretched(&p.positions, &p.indices, 0.02);
+            let v1 = crate::simplify::volume(&p.positions, &p.indices).abs() * 1e6;
+            stl(&format!("{fma}-yer"), &p.positions, &p.indices);
+            let k = field.pull_inside(&mut p.positions, &p.indices, 0.001, 0.05, 15);
+            let v2 = crate::simplify::volume(&p.positions, &p.indices).abs() * 1e6;
+            stl(&format!("{fma}-cek"), &p.positions, &p.indices);
+            println!(
+                "{fma}: {} -> {} üçgen, gerilmiş {stretched}, itilen {k}/{}, hacim {v0:.1} (NLM mm) -> {v1:.1} -> {v2:.1} cm³",
+                raw.indices.len() / 3,
+                p.indices.len() / 3,
+                p.positions.len()
+            );
+        }
+    }
 }

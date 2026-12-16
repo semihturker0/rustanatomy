@@ -61,12 +61,29 @@ pub struct Frames {
     raw: Grid,
     placed: Grid,
     forearms: Vec<Forearm>,
+    /// Gövde kemikleri (kaburga, omur, sternum): ham çerçevede örnekleri ve kemik başına işaret.
+    trunk: Option<Grid>,
+    is_trunk: Vec<bool>,
 }
 
 /// Ön kolun burulması: radius ulnaya göre `angle` kadar `dir` ekseni (ham çerçeve) etrafında dönmüş. Yumuşak doku
 /// iki kemiğin yanında kemikle, uzağında dirsekten bileğe doğru artan payla burulur (15 Ara 2026; en yakın kemiğe
 /// göre ağırlık 80°'lik supinasyonda kasları yırtıyordu).
+///
+/// Dirsek geçişi ve gövdeden ayırma da burada (15 Ara 2026, ölçü `forearm_stages`):
+/// - Kadın BT'de kolu gövdeye yaslı yatıyor: ön kolun iç yüzü kaburgaya kendi kemiğinden yakın kalabiliyor, kas
+///   %67'ye varan kaburga ağırlığıyla gövdeye doğru çekiliyordu. Humerusun alt yarısından aşağıda doku ya kolundur ya
+///   gövdenin (`side_of_arm`).
+/// - Humerus -> ön kol geçişi dar bir banttaydı (dirsek BT'ye göre 38-52° dönüyor); artık eksenden uzaklıkla
+///   genişleyen bir bant, kemik yüzeyinin dibinde yine kemiğin kendi dönüşümü (`humerus_share`).
 struct Forearm {
+    humerus: usize,
+    humerus_pts: Grid,
+    /// Dirsek eklemi (ulnanın humerusa en yakın örnekleri) ve oradan yukarı, iki kemiğin açıortayı.
+    elbow: V3,
+    up: V3,
+    /// Humerus boyunca omuz ve dirsek ucu: (birim yön, omuz, dirsek).
+    shaft: (V3, f64, f64),
     ulna: usize,
     radius: usize,
     ulna_pts: Grid,
@@ -82,6 +99,7 @@ impl Forearm {
     fn new(keys: &[String], bones: &[Similarity], samples: &[(u32, V3)], side: &str) -> Option<Forearm> {
         let find = |n: &str| keys.iter().position(|k| *k == format!("BH:{n}_{side}"));
         let (ulna, radius, hum) = (find("ULNA")?, find("RADIUS")?, find("HUMERUS")?);
+        let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let of = |b: usize| -> Vec<V3> { samples.iter().filter(|s| s.0 as usize == b).map(|s| s.1).collect() };
         let (up, rp, hp) = (of(ulna), of(radius), of(hum));
         if up.is_empty() || rp.is_empty() || hp.is_empty() {
@@ -97,7 +115,6 @@ impl Forearm {
         let k = 1.0 / (2.0 * angle.sin());
         let dir = [(r[2][1] - r[1][2]) * k, (r[0][2] - r[2][0]) * k, (r[1][0] - r[0][1]) * k];
         // Eksen üstündeki nokta: t'nin eksene dik kısmından (t⊥ + cot(a/2) n x t⊥) / 2.
-        let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let along = dot(m.trans, dir);
         let tp = [0, 1, 2].map(|i| m.trans[i] - along * dir[i]);
         let c = 1.0 / (angle / 2.0).tan();
@@ -111,11 +128,32 @@ impl Forearm {
         let (lo, hi) = pr.iter().fold((f64::MAX, f64::MIN), |m, v| (m.0.min(*v), m.1.max(*v)));
         let hc = hp.iter().map(|p| dot(*p, dir)).sum::<f64>() / hp.len() as f64;
         let span = if (hc - lo).abs() < (hc - hi).abs() { (lo, hi) } else { (hi, lo) };
+        let unit = |a: V3, b: V3| {
+            let d = [0, 1, 2].map(|i| a[i] - b[i]);
+            let n = dot(d, d).sqrt().max(1e-12);
+            d.map(|v| v / n)
+        };
+        let mean = |p: &[V3]| p.iter().fold([0.0; 3], |s, q| [0, 1, 2].map(|i| s[i] + q[i] / p.len() as f64));
+        let humerus_pts = Grid::new(hp.clone(), 0.05);
+        let mut near: Vec<(f64, V3)> =
+            up.iter().map(|p| (humerus_pts.nearest(*p, 1.0).map_or(1.0, |x| x.1), *p)).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let elbow = mean(&near.iter().take(25).map(|x| x.1).collect::<Vec<_>>());
+        let lower: Vec<V3> = up.iter().chain(&rp).copied().collect();
+        let (a, b) = (unit(mean(&hp), elbow), unit(elbow, mean(&lower)));
+        let up_dir = unit([0, 1, 2].map(|i| a[i] + b[i]), [0.0; 3]);
+        let sd = unit(mean(&hp), mean(&up));
+        let (lo, hi) = hp.iter().map(|p| dot(*p, sd)).fold((f64::MAX, f64::MIN), |m, v| (m.0.min(v), m.1.max(v)));
         Some(Forearm {
+            humerus: hum,
+            humerus_pts,
+            elbow,
+            up: up_dir,
+            shaft: (sd, hi, lo),
             ulna,
             radius,
-            ulna_pts: Grid::new(up, 0.02),
-            radius_pts: Grid::new(rp, 0.02),
+            ulna_pts: Grid::new(up, 0.05),
+            radius_pts: Grid::new(rp, 0.05),
             on_axis,
             dir,
             angle,
@@ -123,16 +161,71 @@ impl Forearm {
         })
     }
 
-    /// Ulna dönüşümünden önce uygulanacak kısmi dönme.
-    fn twist(&self, p: V3) -> Similarity {
-        let d = |g: &Grid| g.nearest(p, 0.3).map_or(0.3, |x| x.1.sqrt());
-        let w = |d: f64| 1.0 / (d + 0.002).powi(2);
-        let (wu, wr, w0) = (w(d(&self.ulna_pts)), w(d(&self.radius_pts)), w(0.010));
+    /// Kemiğe yumuşak uzaklık: örnekler ~8 mm aralıklı, en yakın örnek yüzeyde basamak yapıyordu.
+    fn soft_dist(g: &Grid, p: V3) -> f64 {
+        let s: f64 = g.k_nearest(p, 32, 0.12).iter().map(|x| x.1.sqrt().max(1e-5).powi(-3)).sum();
+        if s > 0.0 { (0.1 * s).powf(-1.0 / 3.0) } else { 0.3 }
+    }
+
+    /// Ulna dönüşümünden önce uygulanacak kısmi dönme (`du`, `dr`: ulna ve radiusa uzaklık).
+    fn twist(&self, p: V3, du: f64, dr: f64) -> Similarity {
+        let (wu, wr, w0) = (near_weight(du), near_weight(dr), near_weight(0.005));
         let t = (0..3).map(|i| p[i] * self.dir[i]).sum::<f64>();
-        let s = ((t - self.span.0) / (self.span.1 - self.span.0)).clamp(0.0, 1.0);
-        let f = (wr + w0 * s * s * (3.0 - 2.0 * s)) / (wu + wr + w0);
+        let s = smoothstep((t - self.span.0) / (self.span.1 - self.span.0));
+        let f = (wr + w0 * s) / (wu + wr + w0);
         crate::arm::about(self.on_axis, crate::arm::rot_axis(self.dir, self.angle * f))
     }
+
+    /// Kol payının humerusa düşen kısmı (kalanı ön kolun). `dh`: humerusa, `df`: ön kol kemiklerine uzaklık.
+    fn humerus_share(&self, p: V3, dh: f64, df: f64) -> f64 {
+        let d = [0, 1, 2].map(|i| p[i] - self.elbow[i]);
+        let x = (0..3).map(|i| d[i] * self.up[i]).sum::<f64>();
+        let off = (0..3).map(|i| (d[i] - x * self.up[i]).powi(2)).sum::<f64>().sqrt();
+        let half = 0.04 + off;
+        let h0 = smoothstep((x + half) / (2.0 * half));
+        let (kh, kf, k0) = (near_weight(dh), near_weight(df), near_weight(0.011));
+        (kh + k0 * h0) / (kh + kf + k0)
+    }
+
+    /// (kol bölgesinde mi, kol dokusu mu), ikisi de 0-1. Bölge: humerusun üst %45'inde 0, %65'inden sonra 1; omuzda
+    /// iki yan eskisi gibi karışır. Kol dokusu: gövde kemiğine uzaklık / kol kemiğine uzaklık; ön kol kaslarında en az
+    /// 0,82, aynı kesitlerdeki gövde kaslarında en çok 0,45 ölçüldü.
+    fn side_of_arm(&self, p: V3, trunk: &Grid) -> (f64, f64) {
+        let (d, a, b) = self.shaft;
+        let t = ((0..3).map(|i| p[i] * d[i]).sum::<f64>() - a) / (b - a);
+        let g = smoothstep((t - 0.45) / 0.2);
+        if g == 0.0 {
+            return (0.0, 0.0);
+        }
+        let near = |g: &Grid, r: f64| g.nearest(p, r).map(|x| x.1.sqrt());
+        let arm = |r: f64| {
+            [&self.humerus_pts, &self.ulna_pts, &self.radius_pts]
+                .into_iter()
+                .filter_map(|g| near(g, r))
+                .min_by(f64::total_cmp)
+        };
+        // Aramalar yalnız oranı değiştirebilecek yarıçapta: uzak komşu aramak pahalı, kas köşesi çok.
+        let ratio = if let Some(a) = arm(0.03) {
+            near(trunk, 0.8 * a).map_or(1.0, |t| t / a.max(1e-6))
+        } else {
+            let t = near(trunk, RADIUS);
+            match (t, arm(t.map_or(RADIUS, |t| (2.0 * t).min(RADIUS)))) {
+                (Some(t), Some(a)) => t / a,
+                (_, None) => 0.0,
+                (None, Some(_)) => 1.0,
+            }
+        };
+        (g, smoothstep((ratio - 0.5) / 0.3))
+    }
+}
+
+fn near_weight(d: f64) -> f64 {
+    1.0 / (d + 0.001).powi(2)
+}
+
+fn smoothstep(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 impl Frames {
@@ -171,8 +264,13 @@ impl Frames {
             .iter()
             .filter_map(|s| Forearm::new(&keys, &bones, &f.samples, s))
             .collect();
+        let is_trunk: Vec<bool> =
+            keys.iter().map(|k| ["RIB_", "VERTEBRA_", "STERNUM"].iter().any(|b| k.contains(b))).collect();
+        let tp: Vec<V3> = f.samples.iter().filter(|s| is_trunk[s.0 as usize]).map(|s| s.1).collect();
         Frames {
             forearms,
+            trunk: (!tp.is_empty()).then(|| Grid::new(tp, 0.04)),
+            is_trunk,
             keys,
             bones,
             inverse,
@@ -244,10 +342,57 @@ impl Frames {
         w
     }
 
+    /// `weights` (ham çerçeve), ama kolun alt yarısı düzeyinde kol dokusu gövde kemiklerinden, gövde dokusu kol
+    /// kemiklerinden ağırlık almaz.
+    fn split_weights(&self, p: V3) -> Vec<(usize, f64)> {
+        let mut w = self.weights(&self.raw, p);
+        let Some(trunk) = &self.trunk else { return w };
+        for f in &self.forearms {
+            let (g, a) = f.side_of_arm(p, trunk);
+            if g == 0.0 {
+                continue;
+            }
+            let own = [(f.humerus, &f.humerus_pts), (f.ulna, &f.ulna_pts), (f.radius, &f.radius_pts)];
+            let side = if self.keys[f.ulna].ends_with("_LEFT") { "_LEFT" } else { "_RIGHT" };
+            for x in &mut w {
+                if self.is_trunk[x.0] {
+                    x.1 *= 1.0 - g * a;
+                } else if own.iter().any(|o| o.0 == x.0) || (self.is_hand(x.0) && self.keys[x.0].ends_with(side)) {
+                    x.1 *= 1.0 - g * (1.0 - a);
+                }
+            }
+            // En yakın 48 örneğin hepsi kaburgaysa kolun kemikleri listede yoktur.
+            if a > 0.0 && !w.iter().any(|x| own.iter().any(|o| o.0 == x.0)) && w.iter().any(|x| self.is_trunk[x.0]) {
+                // `weights` toplamı 1'e indirir: yeni ağırlık, listedeki en yakın gövde kemiğine göre.
+                let dt = trunk.nearest(p, RADIUS).map_or(RADIUS, |x| x.1.sqrt()) + EPS;
+                for (b, grid) in own {
+                    if let Some((_, d2)) = grid.nearest(p, RADIUS) {
+                        w.push((b, g * a * (dt / (d2.sqrt() + EPS)).powi(POW)));
+                    }
+                }
+            }
+            let s: f64 = w.iter().map(|x| x.1).sum();
+            if s <= 0.0 {
+                return self.weights(&self.raw, p);
+            }
+            for x in &mut w {
+                x.1 /= s;
+            }
+        }
+        w.retain(|x| x.1 > 0.0);
+        w
+    }
+
+    fn is_hand(&self, b: usize) -> bool {
+        ["METACARPAL", "PHALANGE_HAND", "CAPITATE", "HAMATE", "LUNATE", "PISIFORM", "SCAPHOID", "TRAPEZ", "TRIQUETRUM"]
+            .iter()
+            .any(|k| self.keys[b].contains(k))
+    }
+
     /// Ham çerçevedeki bir noktanın kemik ağırlıkları (kemik anahtarı, ağırlık), büyükten küçüğe (teşhis için).
     pub fn raw_weights(&self, p: V3) -> Vec<(&str, f64)> {
         let mut w: Vec<(&str, f64)> =
-            self.weights(&self.raw, p).into_iter().map(|(b, w)| (self.keys[b].as_str(), w)).collect();
+            self.split_weights(p).into_iter().map(|(b, w)| (self.keys[b].as_str(), w)).collect();
         w.sort_by(|a, b| b.1.total_cmp(&a.1));
         w
     }
@@ -255,14 +400,18 @@ impl Frames {
     /// Ham BT çerçevesi (glTF eksenleri, metre) -> yerleştirilmiş.
     pub fn raw_to_placed(&self, p: V3) -> V3 {
         // Çift kuaterniyon: radius ulnaya göre ~80° dönüyor (supinasyon), doğrusal karışım arada hacmi çökertirdi.
-        let w = self.weights(&self.raw, p);
+        let w = self.split_weights(p);
         for f in &self.forearms {
-            let wf: f64 = w.iter().filter(|x| x.0 == f.ulna || x.0 == f.radius).map(|x| x.1).sum();
-            if wf > 0.0 {
+            let arm = |b: usize| b == f.humerus || b == f.ulna || b == f.radius;
+            let wa: f64 = w.iter().filter(|x| arm(x.0)).map(|x| x.1).sum();
+            if wa > 0.0 {
                 // Ön kol tek kemik gibi: ulna dönüşümü, önünde kısmi burulma.
-                let mut ts = vec![self.bones[f.ulna].compose(&f.twist(p))];
-                let mut ws = vec![(0, wf)];
-                for (b, v) in w.iter().filter(|x| x.0 != f.ulna && x.0 != f.radius) {
+                let [dh, du, dr] =
+                    [&f.humerus_pts, &f.ulna_pts, &f.radius_pts].map(|g| Forearm::soft_dist(g, p));
+                let h = f.humerus_share(p, dh, du.min(dr));
+                let mut ts = vec![self.bones[f.ulna].compose(&f.twist(p, du, dr)), self.bones[f.humerus]];
+                let mut ws = vec![(0, wa * (1.0 - h)), (1, wa * h)];
+                for (b, v) in w.iter().filter(|x| !arm(x.0)) {
                     ws.push((ts.len(), *v));
                     ts.push(self.bones[*b]);
                 }
@@ -431,6 +580,84 @@ mod tests {
             "2 mm üstü: {} nokta; parçalar: {bad:?}",
             bad.values().sum::<usize>()
         );
+    }
+
+    /// Dirsek teşhisi (15 Ara 2026): doğrudan kas yüzeyleri (`RUSTANATOMY_NLM_DIR`/nlm-yuzey) üç aşamada: BT uzayı
+    /// (NLM hizalaması), yerleştirilmiş (`ct_to_placed`), deri içine çekilmiş. Üçü de `cache::write_parts` biçiminde
+    /// `DIRSEK_CIKTI` klasörüne (bt.bin, yer.bin, cek.bin) yazılır; ölçü ve çizim oradan.
+    /// `cargo test --release -p anatomy-prep -- --ignored forearm_stages --nocapture`.
+    #[test]
+    #[ignore]
+    fn forearm_stages() {
+        let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/debug");
+        let nlm = std::path::PathBuf::from(std::env::var("RUSTANATOMY_NLM_DIR").unwrap());
+        let out = std::path::PathBuf::from(std::env::var("DIRSEK_CIKTI").unwrap());
+        let f = Frames::read(&d.join(crate::cache::FRAMES)).unwrap();
+        let map = crate::nlm::NlmToCt::read(&nlm.join("nlm-ince.json")).unwrap();
+        let parts = crate::cache::read_parts(&d.join(crate::cache::PARTS)).unwrap();
+        let skin = parts.iter().find(|p| p.key == "HRA:VH_F_skin").unwrap();
+        let field = crate::arm::SkinField::new(&crate::obj::ObjPart {
+            positions: skin.positions.clone(),
+            indices: skin.indices.clone(),
+            ..Default::default()
+        });
+        let mut files: Vec<_> = std::fs::read_dir(nlm.join("nlm-yuzey")).unwrap().map(|e| e.unwrap().path()).collect();
+        files.sort();
+        type M = (String, Vec<[f32; 3]>, Vec<u32>);
+        let mut st: [Vec<M>; 3] = Default::default();
+        // Kemikler: BT'de kendi ters dönüşümüyle, yerleştirilmişte önbellekten.
+        for (b, key) in f.keys.iter().enumerate() {
+            if !["HUMERUS", "ULNA", "RADIUS"].iter().any(|k| key.starts_with(&format!("BH:{k}_"))) {
+                continue;
+            }
+            let Some(p) = parts.iter().find(|p| p.key == *key) else { continue };
+            let bt = p.positions.iter().map(|v| f.inverse[b].apply(v.map(f64::from)).map(|x| x as f32)).collect();
+            st[0].push((key.clone(), bt, p.indices.clone()));
+            for s in &mut st[1..] {
+                s.push((key.clone(), p.positions.clone(), p.indices.clone()));
+            }
+        }
+        let jobs = std::sync::Mutex::new(files.into_iter());
+        let res = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| loop {
+                    let Some(p) = jobs.lock().unwrap().next() else { return };
+                    let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+                    let raw = crate::stl::parse(&name, &std::fs::read(&p).unwrap()).unwrap();
+                    let (pos, idx) = crate::simplify::weld(&raw.positions, &raw.indices);
+                    let (pos, idx) =
+                        if idx.len() / 3 > 20_000 { crate::simplify::simplify(&pos, &idx, 20_000) } else { (pos, idx) };
+                    let bt: Vec<[f32; 3]> = pos
+                        .iter()
+                        .map(|p| {
+                            let q = [-p[0], p[2], p[1]].map(|v| f64::from(v) * 1000.0);
+                            lps_mm_to_raw(map.nlm_to_ct(q))
+                        })
+                        .collect();
+                    let yer: Vec<[f32; 3]> =
+                        bt.iter().map(|p| f.raw_to_placed(p.map(f64::from)).map(|x| x as f32)).collect();
+                    let mut cek = yer.clone();
+                    field.pull_inside(&mut cek, &idx, 0.001, 0.05, 15);
+                    res.lock().unwrap().push((name, [bt, yer, cek], idx));
+                });
+            }
+        });
+        let mut res = res.into_inner().unwrap();
+        res.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, ps, idx) in res {
+            for (s, p) in st.iter_mut().zip(ps) {
+                s.push((name.clone(), p, idx.clone()));
+            }
+        }
+        std::fs::create_dir_all(&out).unwrap();
+        for (s, n) in st.iter().zip(["bt.bin", "yer.bin", "cek.bin"]) {
+            crate::cache::write_parts(
+                &out.join(n),
+                s.iter().map(|(k, p, i)| (k.as_str(), "", p.as_slice(), i.as_slice())),
+            )
+            .unwrap();
+        }
     }
 
     /// İki "kemik": biri yerinde, biri döndürülüp kaydırılmış. Kemik üstünde dönüşüm o kemiğinki;

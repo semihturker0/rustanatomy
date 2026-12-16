@@ -26,26 +26,26 @@ Hedef: tarayıcıda ve eski cihazlarda hafif, hızlı; öğrenciye yönelik.
 - Görüntüleyici: `cargo run -p rustanatomy` (masaüstü) · `cd crates/rustanatomy && trunk serve` (web)
 - Görsel denetim (ekran/GPU yok): `LAVAPIPE_DIR=... scripts/snapshot.sh out.png --layers skeletal` (bkz. snapshot.rs)
 
-## Durum (15 Ara 2026)
+## Durum (16 Ara 2026)
 Faz 0-2 bitti, Faz 3 sürüyor. Ayrıntı ve sıradaki işler: `docs/yol-haritasi.md` (Faz 3 adımları, "Yapılacaklar",
 "Revizyon"); veri ayrıntıları `docs/veri-kaynaklari.md` 3.7.
 - Kadın beden kaynakları: HRA (organlar, deri), VHF bacak seti (Andreassen, `vhf.rs`), BoneHub iskeleti (`bonehub.rs`,
   `pose.rs`), kadının kendi BT'sinden hyoid ve kostal kıkırdaklar 1-10 (`ct.rs`, `costal.rs`, anahtar `CT:<FMA>`),
   üst gövde kaslarının çoğu hâlâ
-  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık"); 98'i (15 Ara) kadının kendi kesitlerine uydurulmuş (`NLM:`).
+  erkekten uyarlanmış (`adapt.rs`, `MALE:`, "yaklaşık"); 112'si (16 Ara) kadının kendi kesitlerinden (`NLM:`).
 - Üst gövde kasları kadının NLM renkli kesitlerinden (adım 3c) SÜRÜYOR: hizalama (`nlm.rs`, `NlmToCt`), kas dokusu
   maskesi (`nlm_tissue.rs`), yüzey ve hat bağlantısı (`nlm_muscles.rs`, `NLM:<FMA>`) hazır; kaslara bölme
-  (`muscle_split.rs`, kalite kapısı, boşaltım etiketleri) ve şablon uydurma (`fit_template.rs`, ölçüler; binme `overlap.rs`; uyarlamada kayma yumuşatma), kol duruşu (`pose.rs`), deri içine çekme (`arm.rs`): 98 kas NLM (15 Ara), kalanı
+  (`muscle_split.rs`, kalite kapısı, boşaltım etiketleri) ve şablon uydurma (`fit_template.rs`, ölçüler; binme `overlap.rs`; uyarlamada kayma yumuşatma), kol duruşu (`pose.rs`), deri içine çekme (`arm.rs`): 112 kas NLM (16 Ara), kalanı
   erkekten. 15 Ara: NLM-BT hizalaması kemik başına yeniden kuruldu (asıl hata buydu, 7-17 mm), iki dirsek de kesitlerden
   tamamlandı (`data/raw/bonehub-female-tam/`). İki ön kolun kasları zar çizgilerinden şablonsuz
-  (`nlm-yuzey/`, uzman onayı bekliyor). Kol duruşu gerçek eklemlerle (`pose.rs`). Sıradaki: dirsek çevresi, tendonlar; bkz. yol haritası adım 3c sonu. Blender 4.5 bu işler için kullanıcı onayıyla kullanılıyor. Ara veriler `data/raw/nlm-vhf/derived/` (git dışı); kadın parçaları önbelleği `assets/debug/` (`cache.rs`, `frames.rs`), hat her çalışınca yazılır.
+  (`nlm-yuzey/`, uzman onayı bekliyor). Kol duruşu gerçek eklemlerle (`pose.rs`). Sıradaki: deltoid yüzeyi, yerleştirmede hacim hatası, uzman denetimi; bkz. yol haritası adım 3c sonu. Blender 4.5 bu işler için kullanıcı onayıyla kullanılıyor. Ara veriler `data/raw/nlm-vhf/derived/` (git dışı); kadın parçaları önbelleği `assets/debug/` (`cache.rs`, `frames.rs`), hat her çalışınca yazılır.
 - Terimler: Japonca BodyParts3D listelerinden (`ja.rs`), Japonca font Noto Sans JP alt kümesi (`font.rs`,
   OFL); Türkçe tablo boş: Türkçe adlar uzman anatomist onayıyla girilecek (13 Ara 2026 kararı).
 - Görüntüleyici: bevy 0.20.1 + bevy_egui 0.43.1 (sabit); seçim/ad/arama/katmanlar/X-ray, Beden: Erkek / Kadın.
   Panel notları: `MALE:`/`DONOR:` "yaklaşık", `CT:`/`NLM:` kaynak notu. Gölge çalışmıyor.
 - Görsel denetim: `--snapshot` + `scripts/snapshot.sh` (yazılımsal Vulkan, yavaş). Görsel değişikliği kullanıcıya
   göstermeden önce ekran görüntüsüyle kontrol et.
-- Hat ~15 dk (tam). Uzun işleri oturumdan bağımsız çalıştır (`setsid nohup ... &`, günlük dosyaya) ve kısa
+- Hat ~4 dk (tam, sunucu boşken). Uzun işleri oturumdan bağımsız çalıştır (`setsid nohup ... &`, günlük dosyaya) ve kısa
   aralıklarla denetle: oturum kapanınca arka plan işleri ölüyor.
 - Commit/push'u kullanıcı yapar: Claude commit atmaz, mesajı ve komutları verir.
 
