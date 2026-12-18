@@ -117,6 +117,243 @@ pub fn outside_fov(raw: V3, margin_m: f64) -> bool {
     x.hypot(y) > FOV_RADIUS_MM - margin_m * 1000.0
 }
 
+/// Kaburga kafesi: kürek kemiğinin kaburgalara işaretli uzaklığı (18 Ara 2026, kurek).
+///
+/// Omuz kuşağı SK eklemi etrafında katı dönünce (aşağıda 5a) kürek kemiği kaburgalara yaklaşıyordu: kadının
+/// BT'sinde kürek-kaburga ortancası sol 24 / sağ 26 mm iken yerleşmişte 8 / 12 mm; arada subscapularis ve serratus
+/// anterior sığmıyor, yerleştirmede eziliyordu (sol 45 -> 8 cm³). İşaret: kafesin dışında +, içinde −. İç/dış,
+/// en yakın kaburga noktasıyla aynı yükseklikteki kafes merkezine (1 cm'lik dilimlerin ağırlık merkezi, yatay)
+/// yatay uzaklıkla karşılaştırılarak bulunur.
+pub struct RibCage {
+    grid: crate::icp::Grid,
+    y0: f64,
+    centers: Vec<Option<[f64; 2]>>,
+}
+
+const CAGE_BIN_M: f64 = 0.01;
+/// Bu uzaklıktan (m) ötesi ölçülmez; `signed` en çok bunu döndürür.
+pub const CAGE_REACH_M: f64 = 0.08;
+
+impl RibCage {
+    /// `pts`: iki yanın kaburgaları (aynı çerçevede).
+    pub fn new(pts: Vec<V3>) -> RibCage {
+        let y0 = pts.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+        let y1 = pts.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+        let n = ((y1 - y0) / CAGE_BIN_M) as usize + 1;
+        let mut acc = vec![[0.0; 3]; n];
+        for p in &pts {
+            let k = ((p[1] - y0) / CAGE_BIN_M) as usize;
+            acc[k] = [acc[k][0] + p[0], acc[k][1] + p[2], acc[k][2] + 1.0];
+        }
+        let centers = acc
+            .iter()
+            .map(|a| (a[2] >= 20.0).then(|| [a[0] / a[2], a[1] / a[2]]))
+            .collect();
+        RibCage { grid: crate::icp::Grid::new(pts, 0.004), y0, centers }
+    }
+
+    fn center(&self, y: f64) -> Option<[f64; 2]> {
+        let k = ((y - self.y0) / CAGE_BIN_M).max(0.0) as usize;
+        // Boş dilimde en yakın dolu dilim.
+        (0..self.centers.len())
+            .flat_map(|d| [k.checked_sub(d), Some(k + d)])
+            .flatten()
+            .find_map(|i| self.centers.get(i).copied().flatten())
+    }
+
+    /// İşaretli uzaklık (m): kafesin dışında +, içinde −; `CAGE_REACH_M`'den uzaksa `CAGE_REACH_M`.
+    pub fn signed(&self, p: V3) -> f64 {
+        let Some((q, d2)) = self.grid.nearest(p, CAGE_REACH_M) else {
+            return CAGE_REACH_M;
+        };
+        let d = d2.sqrt();
+        match self.center(q[1]) {
+            Some(c) if (p[0] - c[0]).hypot(p[2] - c[1]) < (q[0] - c[0]).hypot(q[2] - c[1]) => -d,
+            _ => d,
+        }
+    }
+}
+
+/// Aralık özeti: (ortanca mm, 15 mm'den yakın oranı %).
+pub fn gap_summary(gaps: &[f64]) -> (f64, f64) {
+    let mut g = gaps.to_vec();
+    g.sort_by(f64::total_cmp);
+    let med = g.get(g.len() / 2).copied().unwrap_or(0.0) * 1000.0;
+    let near = g.iter().filter(|d| **d < 0.015).count() as f64 / g.len().max(1) as f64 * 100.0;
+    (med, near)
+}
+
+/// Kürek-kaburga aralığını koruyan kısıt (`RUSTANATOMY_KUREK_ARALIK`, 18 Ara 2026). Varsayılan KAPALI (öbür
+/// işlerin hatları değişmesin; ORTAK 4. tur). Değer = ceza ağırlığı (`1` önerilen); yok, boş ya da `0` = kapalı.
+/// İsteğe bağlı `RUSTANATOMY_KUREK_PAY` (mm, varsayılan 3): BT aralığından bu kadar sapmaya ceza yok.
+pub struct KeepGap {
+    pub weight: f64,
+    pub tol_m: f64,
+}
+
+pub fn keep_gap_from_env() -> Option<KeepGap> {
+    let w: f64 = std::env::var("RUSTANATOMY_KUREK_ARALIK").ok()?.trim().parse().ok()?;
+    if w <= 0.0 {
+        return None;
+    }
+    let tol = std::env::var("RUSTANATOMY_KUREK_PAY")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .unwrap_or(3.0);
+    Some(KeepGap { weight: w, tol_m: tol / 1000.0 })
+}
+
+/// Kürek kemiğinin kaburgaya bakan yüzü: BT'de kafese `COSTAL_M`'den yakın noktalar.
+const COSTAL_M: f64 = 0.04;
+
+/// Omuz kuşağının yerleşimi (5a): (clavicula dönüşümü, kürek kemiği + kol tabanı dönüşümü, rapor).
+pub struct Girdle {
+    pub clavicle: Similarity,
+    pub scapula: Similarity,
+    /// Kolun tabanı (`pose::solve`): humerus başı glenoidde.
+    pub arm: Similarity,
+    pub report: String,
+}
+
+/// Omuz kuşağının SK eklemi etrafında deri içine dönmesi (5a). `thorax`: T2'nin dönüşümü; `cage_raw` ve
+/// `cage`: kaburgalar BT'de ve yerleşmiş.
+///
+/// `keep` yoksa (varsayılan) eski davranış, bayt bayt aynı: clavicula + kürek + humerus başı tek parça döner.
+/// `keep` varsa ikinci adım (18 Ara 2026, kurek): SK dönmesi aynen kalır; sonra kürek kemiği tek başına,
+/// akromiyoklavikular eklemden (clavicula dış ucu) glenoide giden eksen etrafında döner. Maliyet: deri cezası + kürek-kaburga
+/// aralığı kadının BT'sindekinden `tol`'dan fazla saparsa ceza, iki yönde de (kaburgaya bakan yüz, nokta nokta;
+/// kafes içine geçen nokta da cezalı). Yalnız daralmayı cezalandırınca kürek 30-36° dönüp kaburgadan 45-50 mm
+/// uzaklaşıyordu. Gerçekte kürek kemiği göğüs duvarı üstünde kayar ve AK ekleminde clavicula'ya göre döner; tek
+/// katı SK dönmesi onu kaburgalara gömüyordu.
+#[allow(clippy::too_many_arguments)]
+pub fn girdle_rotation(
+    field: &crate::arm::SkinField,
+    clavicle: &ObjPart,
+    scapula: &ObjPart,
+    humerus: &ObjPart,
+    ulna: &ObjPart,
+    thorax: Similarity,
+    cage_raw: &RibCage,
+    cage: &RibCage,
+    keep: Option<&KeepGap>,
+    left: bool,
+) -> Girdle {
+    use crate::icp;
+    use crate::vhf::sample;
+    let lat = if left { 1.0 } else { -1.0 };
+    let cla: Vec<icp::V3> = sample(&[clavicle], 3_000).into_iter().map(|q| thorax.apply(q)).collect();
+    let mut by_lat = cla.clone();
+    by_lat.sort_by(|a, b| (a[0] * lat).total_cmp(&(b[0] * lat)));
+    let k = (by_lat.len() / 20).max(1);
+    let mean = |p: &[icp::V3]| p.iter().fold([0.0; 3], |s, q| [0, 1, 2].map(|i| s[i] + q[i] / p.len() as f64));
+    let sc = mean(&by_lat[..k]);
+    // AK eklemi: clavicula'nın en dış ucu.
+    let ac = mean(&by_lat[by_lat.len() - k..]);
+    let mut pts = cla;
+    let n_cla = pts.len();
+    let sca_raw = sample(&[scapula], 4_000);
+    let sca: Vec<icp::V3> = sca_raw.iter().map(|q| thorax.apply(*q)).collect();
+    pts.extend(sca.iter().copied());
+    // Humerus başı: kuşağa en yakın uç (ön koldan uzak), uzunluğun %15'i.
+    let hum: Vec<icp::V3> = sample(&[humerus], 6_000).into_iter().map(|q| thorax.apply(q)).collect();
+    let fore: Vec<icp::V3> = sample(&[ulna], 500).into_iter().map(|q| thorax.apply(q)).collect();
+    let fc = fore.iter().fold([0.0; 3], |s, p| [0, 1, 2].map(|i| s[i] + p[i] / fore.len() as f64));
+    let d = |p: &icp::V3| (0..3).map(|i| (p[i] - fc[i]).powi(2)).sum::<f64>().sqrt();
+    let far = hum.iter().map(d).fold(0.0, f64::max);
+    let near = hum.iter().map(d).fold(f64::INFINITY, f64::min);
+    pts.extend(hum.iter().filter(|p| d(p) > far - 0.15 * (far - near)));
+    let before = field.outside(&pts);
+    let axes = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]];
+    let (r, _, _, ang) = crate::arm::optimize_rotation(field, &pts, sc, &axes, 30.0, 0.004);
+    let adj = crate::arm::about(sc, r);
+    let after = field.outside(&pts.iter().map(|p| adj.apply(*p)).collect::<Vec<_>>());
+
+    // Kürek kemiğinin BT'deki aralığı (kadının kendisi) ve kaburgaya bakan yüzü.
+    let gap_raw: Vec<f64> = sca_raw.iter().map(|q| cage_raw.signed(*q)).collect();
+    let costal: Vec<(icp::V3, f64)> = sca
+        .iter()
+        .zip(&gap_raw)
+        .filter(|(_, g)| **g < COSTAL_M)
+        .map(|(p, g)| (adj.apply(*p), *g))
+        .collect();
+    // `t`: SK dönmesinden sonraki konuma uygulanan ek dönüşüm.
+    let summary = |t: &dyn Fn(icp::V3) -> icp::V3| -> String {
+        let all: Vec<f64> = sca.iter().map(|p| cage.signed(t(adj.apply(*p)))).collect();
+        let cos: Vec<f64> = costal.iter().map(|(p, _)| cage.signed(t(*p))).collect();
+        let (ma, na) = gap_summary(&all);
+        let (mc, _) = gap_summary(&cos);
+        let inside = cos.iter().filter(|g| **g < 0.0).count() as f64 / cos.len().max(1) as f64 * 100.0;
+        format!("ortanca {ma:.1} mm (kaburgaya bakan yüz {mc:.1}), 15 mm'den yakın %{na:.0}, kafes içinde %{inside:.0}")
+    };
+    let (ra, rn) = gap_summary(&gap_raw);
+    let (rc, _) = gap_summary(&costal.iter().map(|c| c.1).collect::<Vec<_>>());
+    let inv = adj.inverse();
+    let mut report = format!(
+        "SK eklemi etrafında {:.1}° (dikey {:+.1}°, ön-arka {:+.1}°, yan {:+.1}°), deri dışı %{:.1} -> %{:.1}; \
+         kürek-kaburga: BT ortanca {ra:.1} mm (kaburgaya bakan yüz {rc:.1}), 15 mm'den yakın %{rn:.0} | T2 ile katı {} | \
+         SK dönmesinden sonra {}",
+        adj.angle_deg(),
+        ang[0],
+        ang[1],
+        ang[2],
+        before * 100.0,
+        after * 100.0,
+        summary(&|p| inv.apply(p)),
+        summary(&|p| p),
+    );
+    let girdle = adj.compose(&thorax);
+    let Some(kg) = keep else {
+        report.push_str(" | kısıt kapalı");
+        return Girdle { clavicle: girdle, scapula: girdle, arm: girdle, report };
+    };
+
+    // Kürek kemiği, AK eklemi ile glenoidden geçen eksen etrafında döner: iki eklem yerinde kalır, clavicula ve
+    // kol (humerus başı glenoidde) değişmez; yalnız iç kenar ve alt açı kaburgalara yaklaşır/uzaklaşır. (İlk deneme,
+    // kürek + humerus başının AK etrafında 3 eksende dönmesi, aralığı düzeltti ama sol kolun duruşunu değiştirdi ve
+    // 4 komşu kası kapıdan düşürdü: kurek-1.)
+    let ac1 = adj.apply(ac);
+    let sca1: Vec<icp::V3> = sca.iter().map(|p| adj.apply(*p)).collect();
+    let head = mean(&pts[n_cla + sca.len()..].iter().map(|p| adj.apply(*p)).collect::<Vec<_>>());
+    let glenoid = {
+        let mut by_d: Vec<&icp::V3> = sca1.iter().collect();
+        by_d.sort_by(|a, b| icp::dist2(**a, head).total_cmp(&icp::dist2(**b, head)));
+        let k = (by_d.len() / 50).max(1);
+        mean(&by_d[..k].iter().map(|p| **p).collect::<Vec<_>>())
+    };
+    let axis = {
+        let v = [0, 1, 2].map(|i| glenoid[i] - ac1[i]);
+        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        v.map(|x| x / n)
+    };
+    let penalty = |r2: &[[f64; 3]; 3]| -> f64 {
+        let t = crate::arm::about(ac1, *r2);
+        costal
+            .iter()
+            .map(|(p, g0)| ((cage.signed(t.apply(*p)) - g0).abs() - kg.tol_m).max(0.0).powi(2))
+            .sum::<f64>()
+            / costal.len().max(1) as f64
+            * kg.weight
+    };
+    let (r2, _, _, ang2) = crate::arm::optimize_rotation_with(field, &sca1, ac1, &[axis], 30.0, 0.004, &penalty);
+    let t2 = crate::arm::about(ac1, r2);
+    let out1 = field.outside(&sca1);
+    let out2 = field.outside(&sca1.iter().map(|p| t2.apply(*p)).collect::<Vec<_>>());
+    report.push_str(&format!(
+        " | AK-glenoid ekseni etrafında {:+.1}° (glenoid kayması {:.1} mm), kürek deri dışı %{:.1} -> %{:.1}; yerleşmiş {} | \
+         kısıt açık (ağırlık {}, pay {:.0} mm, ceza {:.2e} -> {:.2e})",
+        ang2[0],
+        icp::dist2(t2.apply(glenoid), glenoid).sqrt() * 1000.0,
+        out1 * 100.0,
+        out2 * 100.0,
+        summary(&|p| t2.apply(p)),
+        kg.weight,
+        kg.tol_m * 1000.0,
+        penalty(&Similarity::IDENTITY.rot),
+        penalty(&r2),
+    ));
+    Girdle { clavicle: girdle, scapula: t2.compose(&girdle), arm: girdle, report }
+}
+
 /// Kadın bedenine giren BoneHub kemiği.
 pub struct Placed {
     /// `BH:<dosya adı>`
@@ -415,6 +652,21 @@ pub fn place<'a>(
     // 5. Kollar: HRA'da kol kemiği yok; BT'de kollar karın üstünde kıvrık, HRA derisinde yana açık.
     //    Omuz kemeri T2'den başlar (5a), kol eklem eklem döner (5b).
     let thorax = t_of("VERTEBRA_T2").unwrap();
+    // Kaburga kafesi BT'de ve yerleşmiş (her kaburga kendi omuruyla): kürek-kaburga aralığı için.
+    let (cage_raw, cage) = {
+        let (mut raw, mut placed) = (Vec::new(), Vec::new());
+        for b in bones.iter().filter(|b| b.name.starts_with("RIB_")) {
+            let level = b.name.trim_start_matches("RIB_").split('_').next().unwrap_or("0");
+            let t = t_of(&format!("VERTEBRA_T{level}")).with_context(|| format!("{}: omur yok", b.name))?;
+            for p in &b.part.positions {
+                let q = p.map(f64::from);
+                raw.push(q);
+                placed.push(t.apply(q));
+            }
+        }
+        (RibCage::new(raw), RibCage::new(placed))
+    };
+    let keep_gap = keep_gap_from_env();
     let mut arm_t: std::collections::BTreeMap<String, Similarity> = Default::default();
     // Boğumlarından açılan parmakların köşeleri (yerleştirilmiş).
     let mut bent: std::collections::BTreeMap<String, Vec<icp::V3>> = Default::default();
@@ -429,46 +681,23 @@ pub fn place<'a>(
         //     clavicula dış ucu deriden 2-3 cm yukarı-öne taşıyordu (15 Ara 2026, `shoulder_skin_dir`). Clavicula
         //     + scapula + humerus başı sternoklavikular eklem (clavicula iç ucu) etrafında deri içine döner.
         let girdle = {
-            let lat = if side == "LEFT" { 1.0 } else { -1.0 };
-            let cla: Vec<icp::V3> =
-                sample(&[get("CLAVICLE")?], 3_000).into_iter().map(|q| thorax.apply(q)).collect();
-            let mut by_lat = cla.clone();
-            by_lat.sort_by(|a, b| (a[0] * lat).total_cmp(&(b[0] * lat)));
-            let k = (by_lat.len() / 20).max(1);
-            let sc = by_lat[..k]
-                .iter()
-                .fold([0.0; 3], |s, p| [0, 1, 2].map(|i| s[i] + p[i] / k as f64));
-            let mut pts = cla;
-            pts.extend(sample(&[get("SCAPULA")?], 4_000).into_iter().map(|q| thorax.apply(q)));
-            // Humerus başı: kuşağa en yakın uç (ön koldan uzak), uzunluğun %15'i.
-            let hum: Vec<icp::V3> =
-                sample(&[get("HUMERUS")?], 6_000).into_iter().map(|q| thorax.apply(q)).collect();
-            let fore: Vec<icp::V3> = sample(&[get("ULNA")?], 500).into_iter().map(|q| thorax.apply(q)).collect();
-            let fc = fore.iter().fold([0.0; 3], |s, p| [0, 1, 2].map(|i| s[i] + p[i] / fore.len() as f64));
-            let d = |p: &icp::V3| (0..3).map(|i| (p[i] - fc[i]).powi(2)).sum::<f64>().sqrt();
-            let far = hum.iter().map(d).fold(0.0, f64::max);
-            let near = hum.iter().map(d).fold(f64::INFINITY, f64::min);
-            pts.extend(hum.iter().filter(|p| d(p) > far - 0.15 * (far - near)));
-            let before = field.outside(&pts);
-            let axes = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]];
-            let (r, _, _, ang) = crate::arm::optimize_rotation(&field, &pts, sc, &axes, 30.0, 0.004);
-            let adj = crate::arm::about(sc, r);
-            let after = field.outside(&pts.iter().map(|p| adj.apply(*p)).collect::<Vec<_>>());
-            println!(
-                "bonehub omuz kuşağı {side}: SK eklemi etrafında {:.1}° (dikey {:+.1}°, ön-arka {:+.1}°, yan {:+.1}°), \
-                 deri dışı %{:.1} -> %{:.1}",
-                adj.angle_deg(),
-                ang[0],
-                ang[1],
-                ang[2],
-                before * 100.0,
-                after * 100.0
+            let g = girdle_rotation(
+                &field,
+                get("CLAVICLE")?,
+                get("SCAPULA")?,
+                get("HUMERUS")?,
+                get("ULNA")?,
+                thorax,
+                &cage_raw,
+                &cage,
+                keep_gap.as_ref(),
+                side == "LEFT",
             );
-            adj.compose(&thorax)
+            println!("bonehub omuz kuşağı {side}: {}", g.report);
+            arm_t.insert(format!("CLAVICLE_{side}"), g.clavicle);
+            arm_t.insert(format!("SCAPULA_{side}"), g.scapula);
+            g.arm
         };
-        for n in ["CLAVICLE", "SCAPULA"] {
-            arm_t.insert(format!("{n}_{side}"), girdle);
-        }
         // 5b. Kol: gerçek eklemlerle (dirsek menteşesi, radiusun ulna etrafında dönmesi, bilek, boğumlar); hedef
         //     derideki parmak uçları (`pose.rs`, 15 Ara 2026).
         let pose = crate::pose::solve(get("HUMERUS")?, get("ULNA")?, get("RADIUS")?, &hand, skin, &field, girdle, side == "LEFT")?;
@@ -556,6 +785,7 @@ pub fn group_name(region: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn names() {
@@ -569,6 +799,54 @@ mod tests {
         assert_eq!(display_name("METATARSAL_5_RIGHT"), "right fifth metatarsal");
         assert_eq!(display_name("CLAVICLE_LEFT"), "left clavicle");
         assert!(skipped("FEMUR_LEFT") && skipped("SACRUM") && !skipped("TALUS_LEFT"));
+    }
+
+    /// Kürek-kaburga aralığı, gerçek veriyle (18 Ara 2026): omurlar son hattın `frames.json`'ından, deri önbellekten.
+    /// Kısıt kapalı ve açık (`RUSTANATOMY_KUREK_ARALIK`, yoksa 1) karşılaştırılır.
+    /// `cargo test --release -p anatomy-prep -- --ignored girdle_gap_real --nocapture`
+    #[test]
+    #[ignore]
+    fn girdle_gap_real() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let bones = read_dir(&root.join("data/raw/bonehub-female")).unwrap();
+        let parts = crate::cache::read_parts(&root.join("assets/debug/female-parts.bin")).unwrap();
+        let s = parts.iter().find(|p| p.key == "HRA:VH_F_skin").unwrap();
+        let skin = ObjPart { positions: s.positions.clone(), indices: s.indices.clone(), ..Default::default() };
+        let field = crate::arm::SkinField::new(&skin);
+        let fr: crate::frames::FramesFile =
+            serde_json::from_slice(&std::fs::read(root.join("assets/debug/frames.json")).unwrap()).unwrap();
+        let tf = |k: &str| {
+            let g = fr.bones.iter().find(|b| b.key == format!("BH:{k}")).unwrap();
+            Similarity { scale: g.scale, rot: g.rot, trans: g.trans }
+        };
+        let (mut raw, mut placed) = (Vec::new(), Vec::new());
+        for b in bones.iter().filter(|b| b.name.starts_with("RIB_")) {
+            let t = tf(&b.name);
+            for p in &b.part.positions {
+                raw.push(p.map(f64::from));
+                placed.push(t.apply(p.map(f64::from)));
+            }
+        }
+        let (cage_raw, cage) = (RibCage::new(raw), RibCage::new(placed));
+        let thorax = tf("VERTEBRA_T2");
+        let w: f64 = std::env::var("RUSTANATOMY_KUREK_ARALIK").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+        let tol: f64 = std::env::var("RUSTANATOMY_KUREK_PAY").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0);
+        for side in ["LEFT", "RIGHT"] {
+            let get = |n: &str| &bones.iter().find(|b| b.name == format!("{n}_{side}")).unwrap().part;
+            let hat = tf(&format!("SCAPULA_{side}"));
+            for keep in [None, Some(KeepGap { weight: w, tol_m: tol / 1000.0 })] {
+                let g = girdle_rotation(
+                    &field, get("CLAVICLE"), get("SCAPULA"), get("HUMERUS"), get("ULNA"),
+                    thorax, &cage_raw, &cage, keep.as_ref(), side == "LEFT",
+                );
+                println!(
+                    "{side}: {}; hattaki kuşağa göre clavicula {:.2}°, kürek {:.2}°",
+                    g.report,
+                    g.clavicle.compose(&hat.inverse()).angle_deg(),
+                    g.scapula.compose(&hat.inverse()).angle_deg()
+                );
+            }
+        }
     }
 
     /// Ham çerçeve: x = LPS x / 1000, z = -LPS y / 1000. Daire merkezi içeride, R + 1 mm dışarıda.

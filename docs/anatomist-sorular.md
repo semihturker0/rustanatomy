@@ -143,6 +143,21 @@ Kaynak verideki dört taraf hatası anatomy-prep'te düzeltildi. Modelde bu yap�
 - HRA menisküsler: sağ ve sol aynı tarafsız kavramdaydı (FMA64019); adlarına taraf eklendi, tabloda ayrı satır.
 - **Kaynak:** `assets/parts.json` sınır kutuları (sağ = -x), BodyParts3D `isa_element_parts.txt`, HRA GLB düğüm adları.
 
+### S11. Sol infraspinatus (sol kürek kemiğinin arka yüzü)
+- **Durum:** sağ infraspinatus kesitlerden düzgün çıkıyor (n 1371'e kadar kemiğin arkasında kalın kütle); solda aynı düzeylerde yalnız ince kas ve
+  fasya şeritleri var. Sol infraspinatus 46-50 cm³, sağ 81 cm³. Kaynak: omuz ajanı raporu, 18 Ara 2026.
+- **Sorular:** `resim/S11-sag-sol-infraspinatus-n1320-1365.png` (solda sağ omuz, sağda sol omuz, aynı kesitler; aynalama değil).
+  (a) Sol n 1320'de kemik çizgisinin arkasındaki koyu kütle ("teres minor" etiketli) infraspinatus mu, teres minor mu?
+  (b) "Teres major" etiketli kütlenin üst-iç bölümü infraspinatusun alt kısmı olabilir mi?
+  (c) Sol kürek kemiği sağa göre yukarıda ya da dönük görünüyor (doğrulanmadı); sol infraspinatus daha yukarıda (n 1250-1280) mı aranmalı,
+  yoksa spina üstündeki parça supraspinatus/deltoid mi?
+
+### S12. Boyun: sternocleidomastoideus ve komşu dokular
+- **Durum:** SCM iki yanda elle tohumla yeniden bölündü; aşağıdaki okumalar doğrulanmadı. Kaynak: boyun ajanı raporu, 18 Ara 2026.
+- **Sorular:** `resim/S12-boyun-SCM-n1180.png`. (a) n 1195-1240'ta yanda duran koyu kütle SCM mi? (b) n 1215-1245'te SCM'nin içindeki açık
+  renkli doku bez (parotis/submandibular) mı? Bez sayılıp kas dışı bırakıldı. (c) Alt boyundaki iki koyu şerit SCM'nin sternal ve
+  klavikular başları mı? (d) Bu kadında gerçek bir boyun asimetrisi beklenir mi (baş kesitlerde hafif dönük)?
+
 ## Sonra
 Doldurulan tablo `python3 scripts/terim/ice_aktar.py --kaynak "..."` ile `data/terms/tr.tsv`'ye aktarılır, sonra tam hat
 çalışınca adlar görüntüleyicide çıkar (ayrıntı `data/terms/README.md`). Sorulara verilen yanıtlar kesit betiklerine

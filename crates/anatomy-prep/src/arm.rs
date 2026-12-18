@@ -282,6 +282,19 @@ pub fn optimize_rotation(
     range_deg: f64,
     margin: f64,
 ) -> ([[f64; 3]; 3], f64, f64, Vec<f64>) {
+    optimize_rotation_with(skin, pts, pivot, axes, range_deg, margin, &|_| 0.0)
+}
+
+/// `optimize_rotation` ile aynı; maliyete `extra(dönme)` eklenir (ör. kürek-kaburga aralığı, `bonehub::RibCage`).
+pub fn optimize_rotation_with(
+    skin: &SkinField,
+    pts: &[V3],
+    pivot: V3,
+    axes: &[V3],
+    range_deg: f64,
+    margin: f64,
+    extra: &dyn Fn(&[[f64; 3]; 3]) -> f64,
+) -> ([[f64; 3]; 3], f64, f64, Vec<f64>) {
     let rotate = |angles: &[f64]| -> [[f64; 3]; 3] {
         let mut r = Similarity::IDENTITY.rot;
         for (a, ang) in axes.iter().zip(angles) {
@@ -302,7 +315,7 @@ pub fn optimize_rotation(
             .iter()
             .map(|p| add(pivot, mat_vec(&r, sub(*p, pivot))))
             .collect();
-        skin.cost(&moved, margin)
+        skin.cost(&moved, margin) + extra(&r)
     };
     let n = axes.len();
     let before = eval(&vec![0.0; n]);
