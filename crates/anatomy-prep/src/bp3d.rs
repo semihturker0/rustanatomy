@@ -104,6 +104,12 @@ fn load_tree(dir: &Path, tree: Tree) -> Result<TreeData> {
             .insert(row[2].clone());
     }
 
+    for (right, left) in fix_mirrored_sides(&mut data) {
+        eprintln!(
+            "BodyParts3D {p}: {right} / {left} dosyaları ters eşlenmiş, çevrildi (sağ = M'siz OBJ)"
+        );
+    }
+
     let path = dir.join(format!("{p}_inclusion_relation_list.txt"));
     for row in read_tsv(
         &path,
@@ -119,6 +125,52 @@ fn load_tree(dir: &Path, tree: Tree) -> Result<TreeData> {
         }
     }
     Ok(data)
+}
+
+/// BodyParts3D'de sol yapıların OBJ'si sağınkinin aynasıdır ve adı `M` ile biter (`FJ1501` sağ, `FJ1501M` sol):
+/// tek dosyalı "right ..." kavramlarından 609'u M'siz, 188 "left ..." M'li. Tek istisna flexor pollicis brevis
+/// (FMA37388 sağ -> FJ1469M, FMA37389 sol -> FJ1469): FJ1469 x < 0'da, yani sağ elde (sağ radius FJ3349 da x < 0),
+/// aynı elin süperfisyal başı (FMA65198, FJ1514) ve opponens pollicis (FMA37390, FJ1501) M'siz. Bu tür çiftleri çevirir:
+/// "right" adlı kavramın tek dosyası `XM` ve "left" adlı kavramınki `X` ise dosyalar yer değiştirir. (sağ, sol) döner.
+fn fix_mirrored_sides(data: &mut TreeData) -> Vec<(String, String)> {
+    let single = |c: &str| -> Option<String> {
+        let s = data.elements.get(c)?;
+        (s.len() == 1).then(|| s.iter().next().unwrap().clone())
+    };
+    let named = |c: &str, side: &str| {
+        data.names
+            .get(c)
+            .is_some_and(|n| n.split(' ').any(|w| w == side))
+    };
+    let mut by_file: HashMap<String, String> = HashMap::new();
+    for c in data.elements.keys() {
+        if let Some(f) = single(c) {
+            if named(c, "left") {
+                by_file.insert(f, c.clone());
+            }
+        }
+    }
+    let mut swaps = Vec::new();
+    for c in data.elements.keys() {
+        let Some(f) = single(c) else { continue };
+        let Some(base) = f.strip_suffix('M') else {
+            continue;
+        };
+        if !named(c, "right") {
+            continue;
+        }
+        if let Some(l) = by_file.get(base) {
+            swaps.push((c.clone(), l.clone()));
+        }
+    }
+    swaps.sort();
+    for (r, l) in &swaps {
+        let fr = data.elements.remove(r).unwrap();
+        let fl = data.elements.remove(l).unwrap();
+        data.elements.insert(r.clone(), fl);
+        data.elements.insert(l.clone(), fr);
+    }
+    swaps
 }
 
 /// Dosyayı oku, başlığı doğrula, kalan satırları sütunlara böl.
@@ -166,6 +218,40 @@ mod tests {
     fn parses_rows() {
         let rows = parse_tsv("concept id\tname\telement file id\nFMA1\ta\tFJ1\r\n\n", H).unwrap();
         assert_eq!(rows, vec![vec!["FMA1", "a", "FJ1"]]);
+    }
+
+    #[test]
+    fn swaps_mirrored_sides() {
+        let mut d = TreeData::default();
+        for (c, n, f) in [
+            ("FMA1", "right x", "FJ1M"),
+            ("FMA2", "left x", "FJ1"),
+            ("FMA3", "right y", "FJ2"),
+            ("FMA4", "left y", "FJ2M"),
+            ("FMA5", "x", "FJ1"),
+        ] {
+            d.names.insert(c.into(), n.into());
+            d.elements.entry(c.into()).or_default().insert(f.into());
+        }
+        d.elements.get_mut("FMA5").unwrap().insert("FJ1M".into());
+        assert_eq!(
+            fix_mirrored_sides(&mut d),
+            vec![("FMA1".into(), "FMA2".into())]
+        );
+        assert!(d.contains("FMA1", "FJ1") && d.contains("FMA2", "FJ1M"));
+        assert!(d.contains("FMA3", "FJ2") && d.contains("FMA4", "FJ2M"));
+        assert_eq!(d.elements["FMA5"].len(), 2);
+    }
+
+    /// Gerçek veriyle: `cargo test --release -p anatomy-prep -- --ignored bp3d_real_fpb`.
+    #[test]
+    #[ignore]
+    fn bp3d_real_fpb() {
+        let d =
+            Bp3d::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/raw/bodyparts3d"))
+                .unwrap();
+        assert!(d.isa.contains("FMA37388", "FJ1469") && d.isa.contains("FMA37389", "FJ1469M"));
+        assert!(d.isa.contains("FMA65198", "FJ1514") && d.isa.contains("FMA37390", "FJ1501"));
     }
 
     #[test]

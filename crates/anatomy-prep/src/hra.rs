@@ -87,10 +87,11 @@ fn parse(doc: &Value, bin: &[u8]) -> Result<Vec<HraNode>> {
             }
             None => None,
         };
+        let (label, ontology) = fix_label(&name_of(i), label, n["extras"]["ontologyid"].as_str());
         out.push(HraNode {
             key: key_of(i),
             name: display_name(&name_of(i), label),
-            ontology: n["extras"]["ontologyid"].as_str().map(str::to_owned),
+            ontology,
             parent: parent_of.get(&i).map(|&p| key_of(p)),
             part,
         });
@@ -319,26 +320,100 @@ fn split_glb(b: &[u8]) -> Result<(&[u8], &[u8])> {
     Ok((json, bin))
 }
 
+/// Kaynakta etiketi ve ontolojisi yanlış olan düğümler: (düğüm, doğru etiket, doğru ontoloji).
+/// Alt pulmoner venler: `_R_inf` düğümü kişinin sağında (aynı dosyada üst venler ve öbür `_R` düğümleri de orada), ama
+/// etiketi "left inferior pulmonary vein" / FMA:49913; `_L_inf` için tersi. Düğüm adı konumla tutarlı, etiket ters.
+const LABEL_FIXES: [(&str, &str, &str); 2] = [
+    (
+        "VH_F_pulmonary_vein_R_inf",
+        "right inferior pulmonary vein",
+        "FMA:49911",
+    ),
+    (
+        "VH_F_pulmonary_vein_L_inf",
+        "left inferior pulmonary vein",
+        "FMA:49913",
+    ),
+];
+
+/// Kaynaktaki bilinen etiket hatalarını düzeltir; ontolojiyi `FMA:<n>` biçimine getirir (menisküste "FMA64019" yazılmış).
+fn fix_label<'a>(
+    node: &str,
+    label: Option<&'a str>,
+    ontology: Option<&str>,
+) -> (Option<&'a str>, Option<String>) {
+    if let Some(&(_, l, o)) = LABEL_FIXES.iter().find(|f| f.0 == node) {
+        return (Some(l), Some(o.to_owned()));
+    }
+    let ontology = ontology.map(|o| match o.strip_prefix("FMA") {
+        Some(n) if n.chars().next().is_some_and(|c| c.is_ascii_digit()) => format!("FMA:{n}"),
+        _ => o.to_owned(),
+    });
+    (label, ontology)
+}
+
+/// Düğüm adındaki taraf (`_L`/`_R` son eki, ya da `_R_inf` gibi sondan bir önceki).
+/// Allen beyni (`Allen_*`) HRA'nın öbür organlarının tersine yazılmış: `_L` düğümleri kişinin sağında (x < 0; öbür
+/// HRA organlarında, BodyParts3D'de ve BoneHub'da sağ x < 0), 141 L/R çiftinin hepsinde `_L` daha sağda. Ad konuma uysun
+/// diye Allen'da taraf çevrilir. Kaynakta adın mı geometrinin mi ters olduğu doğrulanmadı.
+fn node_side(node: &str) -> Option<&'static str> {
+    let words: Vec<&str> = node.split('_').collect();
+    let n = words.len();
+    let raw = match (words.get(n.wrapping_sub(1)), words.get(n.wrapping_sub(2))) {
+        (Some(&"L"), _) => "L",
+        (Some(&"R"), _) => "R",
+        (Some(w), Some(&"L")) if w.chars().all(|c| c.is_ascii_lowercase()) => "L",
+        (Some(w), Some(&"R")) if w.chars().all(|c| c.is_ascii_lowercase()) => "R",
+        _ => return None,
+    };
+    let left = (raw == "L") != node.starts_with("Allen_");
+    Some(if left { "left" } else { "right" })
+}
+
+/// `left`/`right` sözcüğünü öbürüyle değiştirir (büyük harf korunur).
+fn swap_side_words(s: &str) -> String {
+    s.split(' ')
+        .map(|w| match w {
+            "left" => "right",
+            "right" => "left",
+            "Left" => "Right",
+            "Right" => "Left",
+            _ => w,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn has_side_word(s: &str) -> bool {
+    s.split(' ')
+        .any(|w| matches!(w.to_ascii_lowercase().as_str(), "left" | "right"))
+}
+
 /// Görünen ad: anlamlı `label` varsa o; doku türü gibi genel etiketlerde düğüm adından türetilir.
-/// `VH_F_pubis_compact_bone_L` -> "left pubis compact bone".
+/// `VH_F_pubis_compact_bone_L` -> "left pubis compact bone". Etikette taraf yoksa düğümün tarafı başa eklenir
+/// (`VH_F_meniscus_L`, "Articular disk of knee joint" -> "left Articular disk of knee joint"); Allen'da taraf çevrilir.
 fn display_name(node: &str, label: Option<&str>) -> String {
+    let side = node_side(node);
     if let Some(l) = label.filter(|l| !l.contains("tissue") && l.chars().any(char::is_alphabetic)) {
-        return l.trim().to_owned();
+        let l = l.trim();
+        return match side {
+            Some(_) if has_side_word(l) && node.starts_with("Allen_") => swap_side_words(l),
+            Some(_) if has_side_word(l) => l.to_owned(),
+            Some(s) => format!("{s} {l}"),
+            None => l.to_owned(),
+        };
     }
     let s = node
         .strip_prefix("VH_F_")
         .or_else(|| node.strip_prefix("VH_M_"))
         .unwrap_or(node);
     let mut words: Vec<&str> = s.split('_').filter(|w| !w.is_empty()).collect();
-    let side = match words.last() {
-        Some(&"L") => Some("left"),
-        Some(&"R") => Some("right"),
-        _ => None,
-    };
-    if side.is_some() {
+    if matches!(words.last(), Some(&"L") | Some(&"R")) {
         words.pop();
+        side.into_iter().chain(words).collect::<Vec<_>>().join(" ")
+    } else {
+        words.join(" ")
     }
-    side.into_iter().chain(words).collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -357,6 +432,87 @@ mod tests {
         );
         assert_eq!(display_name("VH_F_cornua", None), "cornua");
         assert_eq!(display_name("VH_F_cornua", Some("-")), "cornua"); // kaynakta böyle yazılmış
+    }
+
+    /// Taraf: etikette yoksa düğümden eklenir; Allen beyninde çevrilir (kaynakta `_L` kişinin sağında).
+    #[test]
+    fn side_from_node_and_allen_flip() {
+        assert_eq!(
+            display_name("VH_F_meniscus_R", Some("Articular disk of knee joint")),
+            "right Articular disk of knee joint"
+        );
+        assert_eq!(
+            display_name("VH_F_hilum_L", Some("left lung hilus")),
+            "left lung hilus"
+        );
+        assert_eq!(
+            display_name("Allen_putamen_L", Some("left putamen")),
+            "right putamen"
+        );
+        assert_eq!(
+            display_name("Allen_pineal_body_R", Some("pineal body")),
+            "left pineal body"
+        );
+        assert_eq!(
+            display_name("Allen_head_of_caudate_L", Some("-")),
+            "right Allen head of caudate"
+        );
+        assert_eq!(display_name("Allen_brain", None), "Allen brain");
+        assert_eq!(
+            display_name("VH_F_renal_papilla_L_a", Some("renal papilla")),
+            "left renal papilla"
+        );
+    }
+
+    /// Gerçek veriyle (git dışı `data/raw/hra-female`): `cargo test --release -p anatomy-prep -- --ignored hra_real_sides`.
+    /// Tarafı düğüm adında olan her parçanın görünen adı konumuyla uyuşmalı (sağ x < 0), orta hattan 1 cm uzaktakiler.
+    #[test]
+    #[ignore]
+    fn hra_real_sides() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/raw/hra-female");
+        let (mut checked, mut bad) = (0, Vec::new());
+        for e in std::fs::read_dir(&dir).unwrap() {
+            for n in read(&e.unwrap().path()).unwrap() {
+                let Some(p) = &n.part else { continue };
+                let xs: Vec<f32> = p.positions.iter().map(|v| v[0]).collect();
+                let lo = xs.iter().cloned().fold(f32::MAX, f32::min);
+                let hi = xs.iter().cloned().fold(f32::MIN, f32::max);
+                let cx = (lo + hi) / 2.0;
+                let words: Vec<String> = n.name.split(' ').map(|w| w.to_lowercase()).collect();
+                let right = words.iter().any(|w| w == "right");
+                let left = words.iter().any(|w| w == "left");
+                // Yalnız tarafı düğüm adında (son ekte) olanlar: "right ventricle" gibi orta hattı geçen yapılar dışarıda.
+                let suffixed = node_side(n.key.strip_prefix(KEY_PREFIX).unwrap()).is_some();
+                if cx.abs() < 0.01 || right == left || !suffixed {
+                    continue;
+                }
+                checked += 1;
+                if right != (cx < 0.0) {
+                    bad.push(format!("{} {} {cx:.3}", n.key, n.name));
+                }
+            }
+        }
+        println!("taraf denetimi: {checked} düğüm");
+        assert!(checked > 300, "{checked}");
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn label_fixes() {
+        let (l, o) = fix_label(
+            "VH_F_pulmonary_vein_R_inf",
+            Some("left inferior pulmonary vein"),
+            Some("FMA:49913"),
+        );
+        assert_eq!(
+            display_name("VH_F_pulmonary_vein_R_inf", l),
+            "right inferior pulmonary vein"
+        );
+        assert_eq!(o.as_deref(), Some("FMA:49911"));
+        let (_, o) = fix_label("VH_F_meniscus_L", None, Some("FMA64019"));
+        assert_eq!(o.as_deref(), Some("FMA:64019"));
+        let (_, o) = fix_label("VH_F_x", None, Some("UBERON:1"));
+        assert_eq!(o.as_deref(), Some("UBERON:1"));
     }
 
     /// İki düğümlü (grup + tek üçgenli mesh) küçük bir GLB'yi elle kurup okur.
@@ -391,7 +547,7 @@ mod tests {
         assert_eq!(nodes.len(), 2);
         let n = &nodes[1];
         assert_eq!(n.key, "HRA:VH_F_thing_R");
-        assert_eq!(n.name, "Thing");
+        assert_eq!(n.name, "right Thing"); // etikette taraf yok, düğümden eklenir
         assert_eq!(n.ontology.as_deref(), Some("FMA:1"));
         assert_eq!(n.parent.as_deref(), Some("HRA:VH_F_group"));
         let p = n.part.as_ref().unwrap();

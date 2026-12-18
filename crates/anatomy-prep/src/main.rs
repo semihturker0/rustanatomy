@@ -238,6 +238,21 @@ fn main() -> Result<()> {
 
     // 3: OBJ'ler
     let mut parts = read_zip(&raw.join(ZIP))?;
+    // OBJ başlığındaki kavram isa eşlemesine uymuyorsa eşlemeye uyulur. Kaynakta hepsi uyuyor; yalnız
+    // `bp3d::fix_mirrored_sides`'ın çevirdiği dosyalarda (FPB, FJ1469/FJ1469M) başlık da ters yazılmış.
+    for p in &mut parts {
+        let Some(c) = p.concept.clone() else { continue };
+        if !data.isa.contains(&c, &p.file_id) {
+            let Some(n) = data.isa.narrowest_concept(&p.file_id) else {
+                continue; // zipte fazla dosya: aşağıdaki denetim durdurur
+            };
+            println!(
+                "OBJ {}: başlıktaki {c} yerine {n} (isa eşlemesi)",
+                p.file_id
+            );
+            p.concept = Some(n.to_owned());
+        }
+    }
     let expected: BTreeSet<&str> = data.isa.all_files().into_iter().collect();
     let got: BTreeSet<&str> = parts.iter().map(|p| p.file_id.as_str()).collect();
     if expected != got {
@@ -2008,21 +2023,32 @@ fn terms_json<'a>(
     }
 
     // Çevrilecekler: her parça anahtarı (İngilizce ad + varsa ontoloji FMA'sı) ve grup düğümleri.
+    // HRA ontolojiyi "FMA:54973" diye yazar; TSV ve BodyParts3D anahtarı "FMA54973". Eşleşsin diye iki nokta atılır.
+    let onto_fma: Vec<Option<String>> = parts
+        .iter()
+        .map(|p| {
+            p.ontology
+                .as_deref()
+                .and_then(|o| o.strip_prefix("FMA:"))
+                .map(|n| format!("FMA{n}"))
+        })
+        .collect();
     let mut subjects: BTreeMap<&str, (Option<&str>, Option<&str>)> = BTreeMap::new();
     for (key, name) in extra {
         subjects.insert(key, (Some(name), None));
     }
-    for p in parts {
-        subjects.insert(&p.fma, (p.name.as_deref(), p.ontology.as_deref()));
+    for (p, norm) in parts.iter().zip(&onto_fma) {
+        let onto = norm.as_deref().or(p.ontology.as_deref());
+        subjects.insert(&p.fma, (p.name.as_deref(), onto));
     }
     // Bir anahtarın FMA adayları: kendisi, `MALE:`/`CT:`/`NLM:` önekinin arkasındaki FMA, ontoloji FMA'sı.
-    let fmas_of = |key: &'a str, onto: Option<&'a str>| -> Vec<&'a str> {
+    fn fmas_of<'s>(key: &'s str, onto: Option<&'s str>) -> Vec<&'s str> {
         let base = key
             .strip_prefix("MALE:")
             .or_else(|| key.strip_prefix("CT:"))
             .or_else(|| key.strip_prefix("NLM:"));
         [Some(key), base, onto].into_iter().flatten().collect()
-    };
+    }
     let known: BTreeSet<&str> = subjects
         .iter()
         .flat_map(|(k, (_, o))| fmas_of(k, *o))
@@ -2175,6 +2201,49 @@ fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// tr.tsv: HRA'nın "FMA:<n>" ontolojisi ve `NLM:`/`MALE:` önekli anahtarlar çıplak FMA satırıyla eşleşir.
+    #[test]
+    fn manual_terms_match_prefixed_and_hra_keys() {
+        let dir = std::env::temp_dir().join(format!("rustanatomy-terim-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let head = "fma_id\tname\tsynonyms\tsource\n";
+        fs::write(dir.join("ja.tsv"), head).unwrap();
+        fs::write(
+            dir.join("tr.tsv"),
+            format!("{head}FMA1\tad-bir\tes; es2\tdeneme\nFMA2\tad-iki\t\tdeneme\nBH:X\tad-uc\t\tdeneme\n"),
+        )
+        .unwrap();
+        let part = |fma: &str, onto: Option<&str>| PartJson {
+            fma: fma.into(),
+            name: Some(fma.into()),
+            system: System::Muscular,
+            body: Body::Female,
+            parent: None,
+            files: vec![],
+            min: [0.0; 3],
+            max: [0.0; 3],
+            ontology: onto.map(str::to_owned),
+            approx: false,
+        };
+        let parts = [
+            part("HRA:VH_F_x", Some("FMA:1")),
+            part("NLM:FMA2", Some("FMA2")),
+            part("MALE:FMA2", None),
+            part("BH:X", None),
+            part("HRA:VH_F_y", Some("UBERON:1")),
+        ];
+        let terms = terms_json(&parts, &[], &dir, None).unwrap();
+        fs::remove_dir_all(&dir).ok();
+        let tr = |k: &str| terms.table.get(k).and_then(|m| m.get("tr")).map(|t| t.name.as_str());
+        assert_eq!(tr("HRA:VH_F_x"), Some("ad-bir"));
+        assert_eq!(terms.table["HRA:VH_F_x"]["tr"].synonyms, ["es", "es2"]);
+        assert_eq!(tr("NLM:FMA2"), Some("ad-iki"));
+        assert_eq!(tr("MALE:FMA2"), Some("ad-iki"));
+        assert_eq!(tr("BH:X"), Some("ad-uc"));
+        assert_eq!(tr("HRA:VH_F_y"), None);
+        assert_eq!(terms.missing.iter().find(|(l, _)| *l == Lang::Tr).map(|m| m.1), Some(1));
+    }
 
     /// Şablon uydurma, gerçek veriyle (hat çalışmış olmalı: `assets/debug`, `data/raw/nlm-vhf/derived`):
     /// `cargo test --release -p anatomy-prep -- --ignored nlm_fit_real --nocapture`. Erkek şablonları önbellekten.
