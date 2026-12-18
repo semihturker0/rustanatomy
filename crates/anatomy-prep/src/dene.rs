@@ -129,6 +129,7 @@ pub fn run(raw: &Path, assets: &Path, out: &Path, fmas: &[String]) -> Result<()>
         .filter(|n| systems.get(&n.key) == Some(&System::Muscular))
         .filter_map(|n| Some((n.key.clone(), n.part.clone()?)))
         .collect();
+    crate::deri::apply_to_nodes(&mut nodes, &frames, &dir, raw)?;
     crate::pull_muscles_inside_skin(&mut nodes, &systems);
     let new: BTreeMap<String, ObjPart> = nodes
         .into_iter()

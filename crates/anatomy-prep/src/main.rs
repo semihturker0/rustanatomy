@@ -18,6 +18,7 @@ mod bonehub;
 mod bp3d;
 mod cache;
 mod dene;
+mod deri;
 mod costal;
 mod ct;
 mod fit_template;
@@ -430,6 +431,9 @@ fn main() -> Result<()> {
         );
         if let (true, Some(frames)) = (with_bonehub, &female_frames) {
             add_nlm_muscles(&nlm_dir(&raw_root), frames, &mut nodes, &mut systems_of, None)?;
+        }
+        if let (true, Some(frames)) = (with_bonehub, &female_frames) {
+            deri::apply_to_nodes(&mut nodes, frames, &nlm_dir(&raw_root), &raw_root)?;
         }
         skin_outside_report(&nodes, &systems_of, "önce");
         pull_muscles_inside_skin(&mut nodes, &systems_of);
