@@ -184,23 +184,15 @@ pub fn gap_summary(gaps: &[f64]) -> (f64, f64) {
 }
 
 /// Kürek-kaburga aralığını koruyan kısıt (`RUSTANATOMY_KUREK_ARALIK`, 18 Ara 2026). Varsayılan KAPALI (öbür
-/// işlerin hatları değişmesin; ORTAK 4. tur). Değer = ceza ağırlığı (`1` önerilen); yok, boş ya da `0` = kapalı.
-/// İsteğe bağlı `RUSTANATOMY_KUREK_PAY` (mm, varsayılan 3): BT aralığından bu kadar sapmaya ceza yok.
+/// işlerin hatları değişmesin; ORTAK 4. tur). Değer = aralık teriminin ağırlığı (`1` önerilen); yok, boş ya da `0` =
+/// kapalı.
 pub struct KeepGap {
     pub weight: f64,
-    pub tol_m: f64,
 }
 
 pub fn keep_gap_from_env() -> Option<KeepGap> {
     let w: f64 = std::env::var("RUSTANATOMY_KUREK_ARALIK").ok()?.trim().parse().ok()?;
-    if w <= 0.0 {
-        return None;
-    }
-    let tol = std::env::var("RUSTANATOMY_KUREK_PAY")
-        .ok()
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .unwrap_or(3.0);
-    Some(KeepGap { weight: w, tol_m: tol / 1000.0 })
+    (w > 0.0).then_some(KeepGap { weight: w })
 }
 
 /// Kürek kemiğinin kaburgaya bakan yüzü: BT'de kafese `COSTAL_M`'den yakın noktalar.
@@ -219,12 +211,9 @@ pub struct Girdle {
 /// `cage`: kaburgalar BT'de ve yerleşmiş.
 ///
 /// `keep` yoksa (varsayılan) eski davranış, bayt bayt aynı: clavicula + kürek + humerus başı tek parça döner.
-/// `keep` varsa ikinci adım (18 Ara 2026, kurek): SK dönmesi aynen kalır; sonra kürek kemiği tek başına,
-/// akromiyoklavikular eklemden (clavicula dış ucu) glenoide giden eksen etrafında döner. Maliyet: deri cezası + kürek-kaburga
-/// aralığı kadının BT'sindekinden `tol`'dan fazla saparsa ceza, iki yönde de (kaburgaya bakan yüz, nokta nokta;
-/// kafes içine geçen nokta da cezalı). Yalnız daralmayı cezalandırınca kürek 30-36° dönüp kaburgadan 45-50 mm
-/// uzaklaşıyordu. Gerçekte kürek kemiği göğüs duvarı üstünde kayar ve AK ekleminde clavicula'ya göre döner; tek
-/// katı SK dönmesi onu kaburgalara gömüyordu.
+/// `keep` varsa ikinci adım (18 Ara 2026, kurek): SK dönmesi aynen kalır; sonra kürek kemiği tek başına göğüs
+/// kafesi üstünde kayar (aşağıda). Gerçekte kürek kemiği göğüs duvarı üstünde kayar ve AK ekleminde clavicula'ya
+/// göre döner; tek katı SK dönmesi onu kaburgalara gömüyordu.
 #[allow(clippy::too_many_arguments)]
 pub fn girdle_rotation(
     field: &crate::arm::SkinField,
@@ -307,49 +296,138 @@ pub fn girdle_rotation(
         return Girdle { clavicle: girdle, scapula: girdle, arm: girdle, report };
     };
 
-    // Kürek kemiği, AK eklemi ile glenoidden geçen eksen etrafında döner: iki eklem yerinde kalır, clavicula ve
-    // kol (humerus başı glenoidde) değişmez; yalnız iç kenar ve alt açı kaburgalara yaklaşır/uzaklaşır. (İlk deneme,
-    // kürek + humerus başının AK etrafında 3 eksende dönmesi, aralığı düzeltti ama sol kolun duruşunu değiştirdi ve
-    // 4 komşu kası kapıdan düşürdü: kurek-1.)
-    let ac1 = adj.apply(ac);
+    // Kürek kemiği göğüs kafesi üstünde kayar: küçük bir katı dönüşüm (glenoid çevresinde 3 dönme + 3 öteleme), en
+    // küçük kareler. Hedef: kaburgaya bakan yüzün her noktasında aralık = BT'deki aralık. Yumuşak kısıtlar: glenoid
+    // humerus başında kalsın (kol tabanı değişmez, `arm` = eski kuşak), AK eklemi clavicula ucunda kalsın, kürek deri
+    // içinde kalsın. Önceki deneme (AK-glenoid ekseni etrafında tek dönme, 4. tur kurek-2) iki eklemi sabit tutuyordu
+    // ama yalnız "kanatlanma" yönünde oynayabildiği için alt açı arkaya açılıyordu ve sol aralık 5 mm dar kalıyordu.
     let sca1: Vec<icp::V3> = sca.iter().map(|p| adj.apply(*p)).collect();
     let head = mean(&pts[n_cla + sca.len()..].iter().map(|p| adj.apply(*p)).collect::<Vec<_>>());
-    let glenoid = {
+    let nearest_mean = |to: icp::V3, frac: usize| {
         let mut by_d: Vec<&icp::V3> = sca1.iter().collect();
-        by_d.sort_by(|a, b| icp::dist2(**a, head).total_cmp(&icp::dist2(**b, head)));
-        let k = (by_d.len() / 50).max(1);
+        by_d.sort_by(|a, b| icp::dist2(**a, to).total_cmp(&icp::dist2(**b, to)));
+        let k = (by_d.len() / frac).max(1);
         mean(&by_d[..k].iter().map(|p| **p).collect::<Vec<_>>())
     };
-    let axis = {
-        let v = [0, 1, 2].map(|i| glenoid[i] - ac1[i]);
-        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        v.map(|x| x / n)
+    let glenoid = nearest_mean(head, 50);
+    // Akromiyonun AK eklem yüzü: clavicula dış ucuna en yakın kürek noktaları.
+    let ac1 = adj.apply(ac);
+    let acro = nearest_mean(ac1, 100);
+    // İç kenar ve alt açı: kaburgaya bakan yüzün glenoidden en uzak %35'i.
+    let far_cut = {
+        let mut d: Vec<f64> = costal.iter().map(|(p, _)| icp::dist2(*p, glenoid)).collect();
+        d.sort_by(f64::total_cmp);
+        d[d.len() * 65 / 100]
     };
-    let penalty = |r2: &[[f64; 3]; 3]| -> f64 {
-        let t = crate::arm::about(ac1, *r2);
-        costal
+    let w_pt: Vec<f64> = costal
+        .iter()
+        .map(|(p, _)| if icp::dist2(*p, glenoid) >= far_cut { 3.0 } else { 1.0 })
+        .collect();
+    let skin_pts: Vec<icp::V3> = sca1.iter().copied().step_by(4).collect();
+    let make = |x: &[f64; 6]| -> Similarity {
+        let r = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
             .iter()
-            .map(|(p, g0)| ((cage.signed(t.apply(*p)) - g0).abs() - kg.tol_m).max(0.0).powi(2))
-            .sum::<f64>()
-            / costal.len().max(1) as f64
-            * kg.weight
+            .zip(&x[..3])
+            .fold(Similarity::IDENTITY.rot, |acc, (a, d)| {
+                let ra = crate::arm::rot_axis(*a, d.to_radians());
+                std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| ra[i][k] * acc[k][j]).sum()))
+            });
+        let mut t = crate::arm::about(glenoid, r);
+        for i in 0..3 {
+            t.trans[i] += x[3 + i] / 1000.0;
+        }
+        t
     };
-    let (r2, _, _, ang2) = crate::arm::optimize_rotation_with(field, &sca1, ac1, &[axis], 30.0, 0.004, &penalty);
-    let t2 = crate::arm::about(ac1, r2);
+    const SIG_GAP: f64 = 0.003;
+    const SIG_GLEN: f64 = 0.003;
+    const SIG_AC: f64 = 0.005;
+    const SIG_SKIN: f64 = 0.002;
+    let parts = |t: &Similarity| -> [f64; 4] {
+        // İç kenar ve alt açı 3 kat ağır: kanatlanmayı (alt açının kafesten ayrılması) önler.
+        let gap = costal
+            .iter()
+            .zip(&w_pt)
+            .map(|((p, g0), w)| w * (cage.signed(t.apply(*p)) - g0).powi(2))
+            .sum::<f64>()
+            / w_pt.iter().sum::<f64>().max(1e-9)
+            / (SIG_GAP * SIG_GAP)
+            * kg.weight;
+        let glen = icp::dist2(t.apply(glenoid), glenoid) / (SIG_GLEN * SIG_GLEN);
+        let acj = icp::dist2(t.apply(acro), acro) / (SIG_AC * SIG_AC);
+        let skin = field.cost(&skin_pts.iter().map(|p| t.apply(*p)).collect::<Vec<_>>(), 0.004) / (SIG_SKIN * SIG_SKIN);
+        [gap, glen, acj, skin]
+    };
+    let cost = |x: &[f64; 6]| parts(&make(x)).iter().sum::<f64>();
+    // Koordinat iniş (derece / mm), adım küçülerek.
+    let mut x = [0.0; 6];
+    let mut best = cost(&x);
+    let c0 = parts(&make(&x));
+    let mut step = 4.0;
+    while step >= 0.125 {
+        let mut improved = true;
+        while improved {
+            improved = false;
+            for k in 0..6 {
+                for dir in [-1.0, 1.0] {
+                    let mut c = x;
+                    c[k] += dir * step;
+                    if c[k].abs() > 25.0 {
+                        continue;
+                    }
+                    let v = cost(&c);
+                    if v < best - 1e-12 {
+                        best = v;
+                        x = c;
+                        improved = true;
+                    }
+                }
+            }
+        }
+        step /= 2.0;
+    }
+    let t2 = make(&x);
+    let c1 = parts(&t2);
+    let border = |tt: &Similarity| -> String {
+        let g: Vec<f64> = costal
+            .iter()
+            .filter(|(p, _)| icp::dist2(*p, glenoid) >= far_cut)
+            .map(|(p, _)| cage.signed(tt.apply(*p)))
+            .collect();
+        format!("{:.1}", gap_summary(&g).0)
+    };
+    let border_raw = {
+        let g: Vec<f64> = costal.iter().filter(|(p, _)| icp::dist2(*p, glenoid) >= far_cut).map(|c| c.1).collect();
+        gap_summary(&g).0
+    };
     let out1 = field.outside(&sca1);
     let out2 = field.outside(&sca1.iter().map(|p| t2.apply(*p)).collect::<Vec<_>>());
     report.push_str(&format!(
-        " | AK-glenoid ekseni etrafında {:+.1}° (glenoid kayması {:.1} mm), kürek deri dışı %{:.1} -> %{:.1}; yerleşmiş {} | \
-         kısıt açık (ağırlık {}, pay {:.0} mm, ceza {:.2e} -> {:.2e})",
-        ang2[0],
+        " | kafes üstünde kayma: dönme {:+.1}/{:+.1}/{:+.1}° (x/y/z, glenoid çevresinde), öteleme {:+.1}/{:+.1}/{:+.1} mm; \
+         glenoid kayması {:.1} mm, AK kayması {:.1} mm, kürek deri dışı %{:.1} -> %{:.1}; iç kenar + alt açı aralığı BT {border_raw:.1} \
+         / önce {} / sonra {} mm; yerleşmiş {} | kısıt açık (ağırlık {}; maliyet aralık/glenoid/AK/deri {:.2}/{:.2}/{:.2}/{:.2} \
+         -> {:.2}/{:.2}/{:.2}/{:.2})",
+        x[0],
+        x[1],
+        x[2],
+        x[3],
+        x[4],
+        x[5],
         icp::dist2(t2.apply(glenoid), glenoid).sqrt() * 1000.0,
+        icp::dist2(t2.apply(acro), acro).sqrt() * 1000.0,
         out1 * 100.0,
         out2 * 100.0,
+        border(&Similarity::IDENTITY),
+        border(&t2),
         summary(&|p| t2.apply(p)),
         kg.weight,
-        kg.tol_m * 1000.0,
-        penalty(&Similarity::IDENTITY.rot),
-        penalty(&r2),
+        c0[0],
+        c0[1],
+        c0[2],
+        c0[3],
+        c1[0],
+        c1[1],
+        c1[2],
+        c1[3],
     ));
     Girdle { clavicle: girdle, scapula: t2.compose(&girdle), arm: girdle, report }
 }
@@ -830,11 +908,10 @@ mod tests {
         let (cage_raw, cage) = (RibCage::new(raw), RibCage::new(placed));
         let thorax = tf("VERTEBRA_T2");
         let w: f64 = std::env::var("RUSTANATOMY_KUREK_ARALIK").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
-        let tol: f64 = std::env::var("RUSTANATOMY_KUREK_PAY").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0);
         for side in ["LEFT", "RIGHT"] {
             let get = |n: &str| &bones.iter().find(|b| b.name == format!("{n}_{side}")).unwrap().part;
             let hat = tf(&format!("SCAPULA_{side}"));
-            for keep in [None, Some(KeepGap { weight: w, tol_m: tol / 1000.0 })] {
+            for keep in [None, Some(KeepGap { weight: w })] {
                 let g = girdle_rotation(
                     &field, get("CLAVICLE"), get("SCAPULA"), get("HUMERUS"), get("ULNA"),
                     thorax, &cage_raw, &cage, keep.as_ref(), side == "LEFT",
