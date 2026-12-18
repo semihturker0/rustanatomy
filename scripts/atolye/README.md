@@ -10,6 +10,8 @@ Sıra: **dene** (bir iki kas, ~1 dk) -> beğenince **tam** (bütün hat, ölçü
 | `python scripts/atolye/inceleme/sunucu.py` | Kesit inceleme sayfası (127.0.0.1:8093): etiket denetimi, hata oranı |
 | `scripts/atolye/onkol/kos.sh` | Ön kol kaslarını kesitlerden baştan ayırır, n < 1600 (`onkol/README.md`) |
 | `scripts/atolye/ustkol/kos.sh` | Üst kol ve omuz kaslarını kesitlerden baştan ayırır; önce `onkol` (`ustkol/README.md`) |
+| `scripts/atolye/tendon/kos.sh` | Ön kolun alt ucunu ve bilek tendonlarını (n >= 1600) kesitlerden baştan ayırır; önce `onkol` (`tendon/README.md`) |
+| `scripts/atolye/birlesik/kos.sh <nlm klasörü>` | Dirsek + tendon + üst kolu o klasörün `labels.bin` ve `nlm-yuzey/` dosyalarına yazar; önce üçü (`birlesik/README.md`) |
 
 - Çıktılar `data/raw/atolye/` altında (git dışı): `dene/`, `hat/<ad>/`, `yayin/` (karşılaştırmanın "önce"si), `yedek/`, `inceleme/`.
 - Makineye özel yollar `data/raw/atolye/ayar.env` içinde: `ATOLYE_PYTHON` (numpy, scipy, scikit-image, Pillow),
