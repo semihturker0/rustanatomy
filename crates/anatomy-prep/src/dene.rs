@@ -122,6 +122,14 @@ pub fn run(raw: &Path, assets: &Path, out: &Path, fmas: &[String]) -> Result<()>
             part: Some(part(&c.key, c)),
         });
     }
+    // Hacim alanı kemik içini kol kemiklerinin ağlarından bilir (`volfield.rs`).
+    let bones: Vec<hra::HraNode> = female
+        .iter()
+        .filter(|c| c.key.starts_with("BH:"))
+        .map(|c| hra::HraNode { key: c.key.clone(), name: String::new(), ontology: None, parent: None, part: Some(part(&c.key, c)) })
+        .collect();
+    frames.set_bone_meshes(crate::arm_bone_meshes(&bones));
+    drop(bones);
     drop(female);
     crate::add_nlm_muscles(&dir, &frames, &mut nodes, &mut systems, Some(&want))?;
     let placed: BTreeMap<String, ObjPart> = nodes

@@ -64,6 +64,10 @@ pub struct Frames {
     /// Gövde kemikleri (kaburga, omur, sternum): ham çerçevede örnekleri ve kemik başına işaret.
     trunk: Option<Grid>,
     is_trunk: Vec<bool>,
+    /// Kol dokusunda hacim koruyan ön kaydırma (`volfield.rs`), ilk `raw_to_placed_tissue` çağrısında kurulur.
+    tissue: std::sync::OnceLock<Vec<crate::volfield::VolField>>,
+    /// Kol kemiklerinin ağları (yerleştirilmiş çerçeve), hacim alanında kemik içini akışa kapatmak için (`set_bone_meshes`).
+    bone_meshes: std::sync::OnceLock<Vec<(String, Vec<[f32; 3]>, Vec<u32>)>>,
 }
 
 /// Ön kolun burulması: radius ulnaya göre `angle` kadar `dir` ekseni (ham çerçeve) etrafında dönmüş. Yumuşak doku
@@ -168,8 +172,8 @@ impl Forearm {
     }
 
     /// Ulna dönüşümünden önce uygulanacak kısmi dönme (`du`, `dr`: ulna ve radiusa uzaklık).
-    fn twist(&self, p: V3, du: f64, dr: f64) -> Similarity {
-        let (wu, wr, w0) = (near_weight(du), near_weight(dr), near_weight(0.005));
+    fn twist(&self, p: V3, du: f64, dr: f64, soft: f64) -> Similarity {
+        let (wu, wr, w0) = (near_weight(du + soft), near_weight(dr + soft), near_weight(0.005 + soft));
         let t = (0..3).map(|i| p[i] * self.dir[i]).sum::<f64>();
         let s = smoothstep((t - self.span.0) / (self.span.1 - self.span.0));
         let f = (wr + w0 * s) / (wu + wr + w0);
@@ -177,13 +181,13 @@ impl Forearm {
     }
 
     /// Kol payının humerusa düşen kısmı (kalanı ön kolun). `dh`: humerusa, `df`: ön kol kemiklerine uzaklık.
-    fn humerus_share(&self, p: V3, dh: f64, df: f64) -> f64 {
+    fn humerus_share(&self, p: V3, dh: f64, df: f64, soft: f64) -> f64 {
         let d = [0, 1, 2].map(|i| p[i] - self.elbow[i]);
         let x = (0..3).map(|i| d[i] * self.up[i]).sum::<f64>();
         let off = (0..3).map(|i| (d[i] - x * self.up[i]).powi(2)).sum::<f64>().sqrt();
         let half = 0.04 + off;
         let h0 = smoothstep((x + half) / (2.0 * half));
-        let (kh, kf, k0) = (near_weight(dh), near_weight(df), near_weight(0.011));
+        let (kh, kf, k0) = (near_weight(dh + soft), near_weight(df + soft), near_weight(0.011 + soft));
         (kh + k0 * h0) / (kh + kf + k0)
     }
 
@@ -217,6 +221,12 @@ impl Forearm {
         };
         (g, smoothstep((ratio - 0.5) / 0.3))
     }
+}
+
+/// Yumuşak doku yerleştirmesinde burulma/dirsek ağırlıklarının kemiğe uzaklık payı (`raw_to_placed_soft`). Deneme:
+/// `HACIM_YUMUSAK_MM`.
+fn tissue_soft() -> f64 {
+    std::env::var("HACIM_YUMUSAK_MM").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 1000.0
 }
 
 fn near_weight(d: f64) -> f64 {
@@ -277,6 +287,8 @@ impl Frames {
             sample_bone,
             raw: Grid::new(raw_pts, 0.02),
             placed: Grid::new(placed_pts, 0.02),
+            tissue: std::sync::OnceLock::new(),
+            bone_meshes: std::sync::OnceLock::new(),
         }
     }
 
@@ -399,6 +411,12 @@ impl Frames {
 
     /// Ham BT çerçevesi (glTF eksenleri, metre) -> yerleştirilmiş.
     pub fn raw_to_placed(&self, p: V3) -> V3 {
+        self.raw_to_placed_soft(p, 0.0)
+    }
+
+    /// `raw_to_placed`, burulma ve dirsek geçişinde kemiğe uzaklıklar `soft` kadar büyütülmüş: kemiğe yakın dokuda geçiş
+    /// birkaç mm'lik katmanda değil daha geniş bir bantta olur (yumuşak doku için, `raw_to_placed_tissue`; 18 Ara).
+    fn raw_to_placed_soft(&self, p: V3, soft: f64) -> V3 {
         // Çift kuaterniyon: radius ulnaya göre ~80° dönüyor (supinasyon), doğrusal karışım arada hacmi çökertirdi.
         let w = self.split_weights(p);
         for f in &self.forearms {
@@ -408,8 +426,8 @@ impl Frames {
                 // Ön kol tek kemik gibi: ulna dönüşümü, önünde kısmi burulma.
                 let [dh, du, dr] =
                     [&f.humerus_pts, &f.ulna_pts, &f.radius_pts].map(|g| Forearm::soft_dist(g, p));
-                let h = f.humerus_share(p, dh, du.min(dr));
-                let mut ts = vec![self.bones[f.ulna].compose(&f.twist(p, du, dr)), self.bones[f.humerus]];
+                let h = f.humerus_share(p, dh, du.min(dr), soft);
+                let mut ts = vec![self.bones[f.ulna].compose(&f.twist(p, du, dr, soft)), self.bones[f.humerus]];
                 let mut ws = vec![(0, wa * (1.0 - h)), (1, wa * h)];
                 for (b, v) in w.iter().filter(|x| !arm(x.0)) {
                     ws.push((ts.len(), *v));
@@ -419,6 +437,89 @@ impl Frames {
             }
         }
         crate::adapt::dq_blend(&self.bones, &w, p)
+    }
+
+    /// Bir noktadaki kemik ölçeği (ağırlıklı ortalama); hacim koruma (`relax.rs`) hedefi için.
+    pub fn scale_at(&self, p: V3) -> f64 {
+        self.split_weights(p).iter().map(|(b, w)| w * self.bones[*b].scale).sum()
+    }
+
+    /// Kol bölgesi hacim alanları (iki kol). Varsayılan kapalı; `RUSTANATOMY_HACIM_ALANI=1` ile açılır.
+    fn tissue_fields(&self) -> &[crate::volfield::VolField] {
+        self.tissue.get_or_init(|| {
+            // Varsayılan kapalı (18 Ara, koordinatör kararı): `RUSTANATOMY_HACIM_ALANI=1` (ya da `omuz`) ile açılır.
+            let mode = std::env::var("RUSTANATOMY_HACIM_ALANI").unwrap_or_default();
+            if mode.is_empty() || mode == "0" {
+                return Vec::new();
+            }
+            // Deneme: `omuz` kürek ve köprücük kemiğini de katar.
+            let names: &[&str] =
+                if mode == "omuz" { &["HUMERUS", "ULNA", "RADIUS", "SCAPULA", "CLAVICLE"] } else { &["HUMERUS", "ULNA", "RADIUS"] };
+            let t0 = std::time::Instant::now();
+            ["LEFT", "RIGHT"]
+                .iter()
+                .map(|side| {
+                    let bones: Vec<usize> = (0..self.keys.len())
+                        .filter(|b| {
+                            names
+                                .iter()
+                                .any(|k| self.keys[*b] == format!("BH:{k}_{side}"))
+                        })
+                        .collect();
+                    let pts: Vec<V3> = (0..self.sample_bone.len())
+                        .filter(|i| bones.contains(&(self.sample_bone[*i] as usize)))
+                        .map(|i| self.raw.point(i))
+                        .collect();
+                    let elbow = self.forearms.iter().find(|f| self.keys[f.ulna].ends_with(side)).map(|f| f.elbow);
+                    // Kemik ağları ham çerçeveye (kendi ters dönüşümüyle).
+                    let meshes: Vec<(Vec<V3>, Vec<u32>)> = self
+                        .bone_meshes
+                        .get()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(k, p, i)| {
+                            let b = self.keys.iter().position(|x| x == k)?;
+                            // Dirsekte akışa kapatılan: ulna ve humerus (olecranon, epikondiller). Radius kapatılınca çevresini
+                            // saran supinator gerilip reddediliyordu (18 Ara); radiusta teğet kısıt yeter.
+                            (bones.contains(&b) && !k.starts_with("BH:RADIUS")).then(|| {
+                                (p.iter().map(|q| self.inverse[b].apply(q.map(f64::from))).collect(), i.clone())
+                            })
+                        })
+                        .collect();
+                    let (f, r) =
+                        crate::volfield::VolField::build(&pts, &meshes, elbow, &|p| self.raw_to_placed_soft(p, tissue_soft()), &|p| self.scale_at(p));
+                    println!(
+                        "hacim alanı {side} ({} kemik ağı): {} düğüm, |ln hacim oranı| ortanca {:.3} %95 {:.3} -> {:.3} / {:.3}, en büyük kayma {:.1} mm ({:.1} sn)",
+                        meshes.len(),
+                        r.nodes,
+                        r.before.0,
+                        r.before.1,
+                        r.after.0,
+                        r.after.1,
+                        r.max_shift_mm,
+                        t0.elapsed().as_secs_f32()
+                    );
+                    f
+                })
+                .collect()
+        })
+    }
+
+    /// Hacim alanının kemik içini bilmesi için kol kemiklerinin ağları (yerleştirilmiş). Alan kurulmadan önce çağrılmalı;
+    /// ikinci çağrı yok sayılır.
+    pub fn set_bone_meshes(&self, meshes: Vec<(String, Vec<[f32; 3]>, Vec<u32>)>) {
+        let _ = self.bone_meshes.set(meshes);
+    }
+
+    /// Yumuşak doku (kas) için `raw_to_placed`: kol bölgesinde önce hacim koruyan ön kaydırma (`volfield.rs`).
+    pub fn raw_to_placed_tissue(&self, p: V3) -> V3 {
+        let d = self.tissue_fields().iter().find(|f| f.contains(p)).map_or([0.0; 3], |f| f.shift(p));
+        self.raw_to_placed_soft([0, 1, 2].map(|a| p[a] + d[a]), tissue_soft())
+    }
+
+    /// BT LPS mm -> yerleştirilmiş, yumuşak doku (`raw_to_placed_tissue`).
+    pub fn ct_to_placed_tissue(&self, lps_mm: V3) -> V3 {
+        self.raw_to_placed_tissue(lps_mm_to_raw(lps_mm).map(f64::from))
     }
 
     /// Yerleştirilmiş -> ham BT çerçevesi. Başlangıç: yerleştirilmiş uzayda ağırlıklı ters dönüşüm; sonra
@@ -601,6 +702,17 @@ mod tests {
             indices: skin.indices.clone(),
             ..Default::default()
         });
+        // `DIRSEK_ALAN=1`: yumuşak doku hacim alanıyla (`raw_to_placed_tissue`, 18 Ara).
+        let tissue = std::env::var("DIRSEK_ALAN").is_ok();
+        if tissue {
+            f.set_bone_meshes(
+                parts
+                    .iter()
+                    .filter(|p| ["HUMERUS", "ULNA", "RADIUS"].iter().any(|b| p.key.starts_with(&format!("BH:{b}_"))))
+                    .map(|p| (p.key.clone(), p.positions.clone(), p.indices.clone()))
+                    .collect(),
+            );
+        }
         let mut files: Vec<_> = std::fs::read_dir(nlm.join("nlm-yuzey")).unwrap().map(|e| e.unwrap().path()).collect();
         files.sort();
         type M = (String, Vec<[f32; 3]>, Vec<u32>);
@@ -635,8 +747,13 @@ mod tests {
                             lps_mm_to_raw(map.nlm_to_ct(q))
                         })
                         .collect();
-                    let yer: Vec<[f32; 3]> =
-                        bt.iter().map(|p| f.raw_to_placed(p.map(f64::from)).map(|x| x as f32)).collect();
+                    let yer: Vec<[f32; 3]> = bt
+                        .iter()
+                        .map(|p| {
+                            let p = p.map(f64::from);
+                            if tissue { f.raw_to_placed_tissue(p) } else { f.raw_to_placed(p) }.map(|x| x as f32)
+                        })
+                        .collect();
                     let mut cek = yer.clone();
                     field.pull_inside(&mut cek, &idx, 0.001, 0.05, 15);
                     res.lock().unwrap().push((name, [bt, yer, cek], idx));

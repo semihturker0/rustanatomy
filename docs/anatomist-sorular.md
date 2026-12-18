@@ -151,12 +151,25 @@ Kaynak verideki dört taraf hatası anatomy-prep'te düzeltildi. Modelde bu yap�
   (b) "Teres major" etiketli kütlenin üst-iç bölümü infraspinatusun alt kısmı olabilir mi?
   (c) Sol kürek kemiği sağa göre yukarıda ya da dönük görünüyor (doğrulanmadı); sol infraspinatus daha yukarıda (n 1250-1280) mı aranmalı,
   yoksa spina üstündeki parça supraspinatus/deltoid mi?
+  (d) Ek (18 Ara, kemik konturu ile): sol kürek kemiği sağdan ~14 kesit yukarıda ama göğüs kafesiyle birlikte (gövde eğik); (c)'deki parça
+  kemik konturuna göre spinanın arka-dış tarafında, fossada değil. Sol fossa infraspinatanın iç yarısı kesitte (n 1290-1330) açık renkli fasya
+  gibi görünüyor, koyu kas yok (`resim/S11-sol-fossa-n1290-1330.png`). Bu kadında sol infraspinatus gerçekten ince/atrofik mi, yoksa kesitteki
+  renk farkı mı?
 
 ### S12. Boyun: sternocleidomastoideus ve komşu dokular
 - **Durum:** SCM iki yanda elle tohumla yeniden bölündü; aşağıdaki okumalar doğrulanmadı. Kaynak: boyun ajanı raporu, 18 Ara 2026.
 - **Sorular:** `resim/S12-boyun-SCM-n1180.png`. (a) n 1195-1240'ta yanda duran koyu kütle SCM mi? (b) n 1215-1245'te SCM'nin içindeki açık
   renkli doku bez (parotis/submandibular) mı? Bez sayılıp kas dışı bırakıldı. (c) Alt boyundaki iki koyu şerit SCM'nin sternal ve
   klavikular başları mı? (d) Bu kadında gerçek bir boyun asimetrisi beklenir mi (baş kesitlerde hafif dönük)?
+
+### S13. Pectoralis major (sağ göğüs)
+- **Durum:** kadının kesitlerinde (n 1366-1484) pectoralis major'un sternokostal ve abdominal kısmı, kaburga kıkırdaklarının önünde 1-3 mm'lik
+  ince ve yer yer kesik bir şerit. Kesitlerden çıkan sternokostal hacim ~90-110 cm³, erkek modelinin (BodyParts3D) üçte biri; bu yüzden
+  pectoralis şimdilik erkekten uyarlanıyor. Kaynak: omuz ajanı raporu, 18 Ara 2026.
+- **Sorular:** `resim/S13-gogus-ham-H1.png`, `resim/S13-gogus-ham-H2.png` (ham), `resim/S13-gogus-etiketli-H3.png` (etiketli),
+  `resim/S13-gogus-n-ust-G7.png` (üst düzeyler). (a) Bu kadında pectoralis major'un alt-iç bölümünün bu kadar ince olması beklenir mi,
+  yoksa meme/fasya ile karışan kas dokusunu mu kaçırıyoruz? (b) n >= 1490'da kıkırdağın altında, rectus kılıfına bitişik kalın bant
+  pectoralis'in abdominal parçası mı, rectus abdominis / dış oblik mi? (c) Klavikular ile sternokostal parça arasındaki sınır nereden çizilmeli?
 
 ## Sonra
 Doldurulan tablo `python3 scripts/terim/ice_aktar.py --kaynak "..."` ile `data/terms/tr.tsv`'ye aktarılır, sonra tam hat

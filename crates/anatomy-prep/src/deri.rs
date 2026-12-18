@@ -46,6 +46,45 @@ pub fn enabled() -> bool {
     std::env::var(ENV).is_ok_and(|v| v == "1")
 }
 
+/// Biçimlendirilen bölgeler (5. tur, 18 Ara 2026): `RUSTANATOMY_DERI_BOLGE=kol,sirt,el` (virgülle; varsayılan `kol`, yani
+/// 4. turdaki davranış).
+pub const ENV_REGIONS: &str = "RUSTANATOMY_DERI_BOLGE";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+pub enum Region {
+    /// Humerus, radius, ulna ve humerusa yakın kürek/köprücük derisi.
+    Kol,
+    /// Omuz üstü, boyun tabanı, sırtın üstü (C5-T8, kaburga 1-8, kürek/köprücük); göğüs/meme ve bası bölgesi hariç.
+    Sirt,
+    /// Karpal ve metakarpal kemiklere en yakın deri (avuç, el sırtı; parmaklar hariç).
+    El,
+}
+
+pub fn regions() -> Vec<Region> {
+    let v = std::env::var(ENV_REGIONS).unwrap_or_else(|_| "kol".into());
+    let mut r: Vec<Region> = v
+        .split(',')
+        .filter_map(|x| match x.trim() {
+            "kol" => Some(Region::Kol),
+            "sirt" => Some(Region::Sirt),
+            "el" => Some(Region::El),
+            _ => None,
+        })
+        .collect();
+    r.sort();
+    r.dedup();
+    r
+}
+
+/// Sırt bölgesine (C5-C7, T1-T8, kaburga 1-8, kürek/köprücük) girmek için deri normalinin ön (+z) bileşeni en çok bu kadar olabilir: göğüs ve meme (öne bakan
+/// deri) HRA'da kalır. Kaburgaya en yakın köşelerde daha sıkı (`FRONT_MAX_RIB`): göğüs yan duvarı ve memenin yanı.
+const FRONT_MAX: f64 = 0.25;
+const FRONT_MAX_RIB: f64 = -0.1;
+/// Kadavrada bası: kadavra sırt üstü yatmış, n ~1280-1700 arasında arka deri omuzdan omuza tek bir düzlemde (görüntü
+/// y ≈ 40 voksel; `is-deri/resim/nlm-sirt-kesit.png`). Düzleme `PRESS_BAND` mm'den yakın, arkaya bakan sınır noktaları
+/// yassı sayılır, hedef olmaz; orada HRA korunur.
+const PRESS_BAND: f64 = 15.0;
+
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -127,6 +166,26 @@ impl Body {
         Some(k as usize)
     }
 
+    /// Masa düzlemi (görüntü y, voksel): kesit başına en arka gövde satırı; o satırın 3 voksel içinde 100'den çok sütun
+    /// olan (geniş düz arka) kesitlerin ortancası. Yoksa None.
+    pub fn press_plane(&self) -> Option<f64> {
+        let mut v: Vec<usize> = (0..self.nz)
+            .filter(|z| !self.missing[*z])
+            .filter_map(|z| {
+                let ymin = (0..self.h).find(|y| (0..self.w).any(|x| self.inside(x as i64, *y as i64, z)))?;
+                let wide = (0..self.w)
+                    .filter(|x| (ymin..(ymin + 4).min(self.h)).any(|y| self.inside(*x as i64, y as i64, z)))
+                    .count();
+                (wide > 100).then_some(ymin)
+            })
+            .collect();
+        if v.len() < 20 {
+            return None;
+        }
+        v.sort_unstable();
+        Some(v[v.len() / 2] as f64)
+    }
+
     /// Voksel (kesirli) -> NLM mm.
     pub fn mm(&self, p: V3) -> V3 {
         let s = PIXEL_MM * self.bin as f64;
@@ -135,9 +194,10 @@ impl Body {
 
     /// Deri sınırı: dışarıya (4 yan komşu ya da geçerli alt/üst kesit) komşu gövde vokselleri. (NLM mm, dışa normal NLM
     /// mm'de). Konum voksel merkezinden normal yönünde yarım voksel dışarıda. Kesit aralığı `z0..z1`.
-    pub fn skin_points(&self, z0: usize, z1: usize) -> Vec<(V3, V3)> {
+    pub fn skin_points(&self, z0: usize, z1: usize) -> Vec<(V3, V3, bool)> {
         let s = PIXEL_MM * self.bin as f64;
         let zs: Vec<usize> = (z0..z1.min(self.nz)).filter(|z| !self.missing[*z]).collect();
+        let plane = self.press_plane();
         let per = crate::par::map(&zs, |_| 1, |&z| {
             let mut out = Vec::new();
             let near: Vec<Option<usize>> = (-2..=2).map(|d| if d == 0 { Some(z) } else { self.step(z, d) }).collect();
@@ -171,7 +231,13 @@ impl Body {
                         continue;
                     }
                     let c = self.mm([x as f64, y as f64, z as f64]);
-                    out.push((add(c, [n[0] * 0.5 * s, n[1] * 0.5 * s, n[2] * 0.5]), n));
+                    out.push((add(c, [n[0] * 0.5 * s, n[1] * 0.5 * s, n[2] * 0.5]), n, false));
+                }
+            }
+            // Bası: masa düzlemine yakın, arkaya (görüntü -y) bakan nokta.
+            if let Some(py) = plane {
+                for o in out.iter_mut() {
+                    o.2 = o.1[1] < -0.5 && o.0[1] / s - py <= PRESS_BAND / s;
                 }
             }
             out
@@ -185,6 +251,8 @@ pub enum Part {
     Arm,
     Shoulder,
     Hand,
+    /// C5-C7, T1-T8, kaburga 1-8 (sırt bölgesi adayı).
+    Trunk,
     Other,
 }
 
@@ -204,10 +272,28 @@ pub fn classify(key: &str) -> (Part, i8) {
         Part::Shoulder
     } else if has(&["METACARPAL", "PHALANGE_HAND", "CAPITATE", "HAMATE", "LUNATE", "PISIFORM", "SCAPHOID", "TRAPEZ", "TRIQUETRUM"]) {
         Part::Hand
+    } else if is_upper_trunk(key) {
+        Part::Trunk
     } else {
         Part::Other
     };
     (part, side)
+}
+
+fn is_upper_trunk(key: &str) -> bool {
+    let k = key.trim_start_matches("BH:");
+    // Boynun üst yarısı (C1-C4) dışarıda: açınca kafa tabanına yakın bölge sınırında çentik ve sütun gibi kalın boyun
+    // çıkıyordu (deri-2 resmi); trapezin inen kısmı ve boyun tabanı C5-C7'de.
+    if let Some(n) = k.strip_prefix("VERTEBRA_C") {
+        return n.parse::<u32>().is_ok_and(|n| n >= 5);
+    }
+    if let Some(n) = k.strip_prefix("VERTEBRA_T") {
+        return n.parse::<u32>().is_ok_and(|n| n <= 8);
+    }
+    if let Some(r) = k.strip_prefix("RIB_") {
+        return r.split('_').next().and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n <= 8);
+    }
+    false
 }
 
 /// Kemik örnekleri (frames.json): ham BT çerçevesinde ve yerleştirilmiş çerçevede en yakın kemik.
@@ -263,15 +349,29 @@ impl Bones {
         g.as_ref().and_then(|g| g.nearest(p, 0.3)).map_or(f64::INFINITY, |x| x.1.sqrt())
     }
 
-    /// Yerleştirilmiş çerçevede bir noktanın bölgesi: (kol/omuz bölgesinde mi, yan).
-    pub fn zone_placed(&self, p: V3) -> Option<i8> {
+    /// Bölge etiketi (bölge, yan; sırtta yan 0): `n` dışa normal. Yalnız `on` bölgeleri.
+    pub fn label(&self, p: V3, n: V3, on: &[Region]) -> Option<(Region, i8)> {
         let (b, _) = self.nearest_placed(p)?;
-        let (part, side) = classify(&self.keys[b]);
-        match part {
-            Part::Arm => Some(side),
-            Part::Shoulder if self.humerus_dist(side, p) < SHOULDER_REACH => Some(side),
-            _ => None,
-        }
+        let key = &self.keys[b];
+        let (part, side) = classify(key);
+        let near_hum = || self.humerus_dist(side, p) < SHOULDER_REACH;
+        let r = match part {
+            Part::Arm => (Region::Kol, side),
+            Part::Shoulder if near_hum() => (Region::Kol, side),
+            // Yalnız avuç ve el sırtı: kadavrada parmaklar kıvrık, dönüşüm parmaklarda katlanıyor (deri-2'de parmaklar
+            // şişti). Parmaklar HRA'da kalır, geçiş `RAMP` ile.
+            Part::Hand if key.contains("PHALANGE") => return None,
+            Part::Hand => (Region::El, side),
+            Part::Shoulder | Part::Trunk => {
+                let lim = if key.contains("RIB_") { FRONT_MAX_RIB } else { FRONT_MAX };
+                if n[2] > lim {
+                    return None;
+                }
+                (Region::Sirt, 0)
+            }
+            Part::Other => return None,
+        };
+        on.contains(&r.0).then_some(r)
     }
 
     /// Bir kemiğin yerleştirilmiş örnekleri.
@@ -293,21 +393,24 @@ pub struct NlmSkin {
     pub side: Vec<i8>,
     /// Ham çerçevede en yakın kemiğin bölümü.
     pub part: Vec<Part>,
+    /// Kadavrada yassılmış (bası) sayılan nokta: hedef olmaz.
+    pub flat: Vec<bool>,
 }
 
 impl NlmSkin {
     /// Deri sınırı noktaları -> ham çerçevede en yakın kemik kol/omuz/el olanlar -> yerleştirilmiş çerçeve.
     pub fn build(body: &Body, map: &NlmToCt, frames: &Frames, bones: &Bones) -> NlmSkin {
         let pts = body.skin_points(0, body.nz);
-        let chunks: Vec<&[(V3, V3)]> = pts.chunks(4096).collect();
+        let chunks: Vec<&[(V3, V3, bool)]> = pts.chunks(4096).collect();
         let mapped = crate::par::map(&chunks, |c| c.len(), |c| {
             let mut out = Vec::new();
-            for (p, n) in c.iter() {
+            for (p, n, flat) in c.iter() {
                 let lps = map.nlm_to_ct(*p);
                 let raw = crate::ct::lps_mm_to_raw(lps).map(f64::from);
                 let Some((b, d, bp)) = bones.nearest_raw(raw) else { continue };
                 let (part, side) = classify(&bones.keys[b]);
-                if part == Part::Other || side == 0 || d > 0.08 {
+                let far = if part == Part::Trunk { 0.12 } else { 0.08 };
+                if part == Part::Other || (side == 0 && part != Part::Trunk) || d > far {
                     continue;
                 }
                 let q = frames.ct_to_placed(lps);
@@ -318,12 +421,13 @@ impl NlmSkin {
                 if dot(nq, unit(sub(q, bp))) < 0.4 {
                     continue;
                 }
-                out.push((*p, q, nq, side, part));
+                out.push((*p, q, nq, side, part, *flat));
             }
             out
         });
-        let mut s = NlmSkin { nlm: vec![], placed: vec![], normal: vec![], side: vec![], part: vec![] };
-        for (p, q, n, side, part) in mapped.into_iter().flatten() {
+        let mut s = NlmSkin { nlm: vec![], placed: vec![], normal: vec![], side: vec![], part: vec![], flat: vec![] };
+        for (p, q, n, side, part, flat) in mapped.into_iter().flatten() {
+            s.flat.push(flat);
             s.nlm.push(p);
             s.placed.push(q);
             s.normal.push(n);
@@ -400,6 +504,13 @@ impl Welded {
 
 #[derive(Default, Debug)]
 pub struct Report {
+    /// Bölge başına ham hedef özeti.
+    pub regions: Vec<String>,
+    /// En uygun NLM noktası yassı (bası) olduğu için hedefsiz kalan köşe.
+    pub flat_hits: usize,
+    /// Köşe başına (konum, normal, bölgede mi, ham hedef mm [NaN: yassı], uygulanan mm); ölçüm resmi için.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub per_vertex: Vec<(V3, V3, bool, Option<f64>, f64)>,
     /// Ortanca kenar uzunluğu (mm).
     pub edge_mm: f64,
     pub zone: usize,
@@ -412,11 +523,15 @@ pub struct Report {
 }
 
 /// Köşenin normal doğrultusundaki NLM deri noktası: işaretli uzaklık (metre, + dışarı).
-fn target(v: V3, n: V3, side: i8, grid: &Grid, skin: &NlmSkin, idx: &[usize]) -> Option<f64> {
+fn target(v: V3, n: V3, lab: (Region, i8), grid: &Grid, skin: &NlmSkin) -> Option<f64> {
     let mut best: Option<(f64, f64)> = None; // (yanal, s)
-    for (i, _) in grid.k_nearest(v, 96, SEARCH) {
-        let j = idx[i];
-        if skin.side[j] != side || dot(skin.normal[j], n) < 0.6 {
+    for (j, _) in grid.k_nearest(v, 96, SEARCH) {
+        let ok = match lab.0 {
+            Region::Kol => skin.side[j] == lab.1 && matches!(skin.part[j], Part::Arm | Part::Shoulder),
+            Region::El => skin.side[j] == lab.1 && skin.part[j] == Part::Hand,
+            Region::Sirt => matches!(skin.part[j], Part::Trunk | Part::Shoulder),
+        };
+        if !ok || dot(skin.normal[j], n) < 0.6 {
             continue;
         }
         let d = sub(skin.placed[j], v);
@@ -424,10 +539,10 @@ fn target(v: V3, n: V3, side: i8, grid: &Grid, skin: &NlmSkin, idx: &[usize]) ->
         let lat = dot(d, d) - s * s;
         let lat = lat.max(0.0).sqrt();
         if lat < LATERAL && best.is_none_or(|b| lat < b.0) {
-            best = Some((lat, s));
+            best = Some((lat, if skin.flat[j] { f64::NAN } else { s }));
         }
     }
-    best.map(|b| b.1).filter(|s| *s > -MAX_IN && *s < MAX_OUT)
+    best.map(|b| b.1).filter(|s| s.is_nan() || (*s > -MAX_IN && *s < MAX_OUT))
 }
 
 /// Verisiz yerde oynamayı sıfıra çeken zayıf önsel: veriden ~sqrt(1/MU) kenar ötede söner. Kadavrada kolun iç yüzü
@@ -486,7 +601,7 @@ fn smooth_fill(w: &Welded, active: &[bool], data: &[Option<f64>], lambda: f64, i
 }
 
 /// Bölge ağırlığı: bölge dışındaki köşelerden ağ üzerinde uzaklık (Dijkstra), `RAMP` içinde yumuşak basamak.
-fn zone_weights(w: &Welded, zone: &[Option<i8>]) -> Vec<f64> {
+fn zone_weights(w: &Welded, zone: &[Option<(Region, i8)>]) -> Vec<f64> {
     #[derive(PartialEq)]
     struct E(f64, usize);
     impl Eq for E {}
@@ -530,11 +645,30 @@ fn zone_weights(w: &Welded, zone: &[Option<i8>]) -> Vec<f64> {
 }
 
 /// Derinin kol/omuz bölgesini NLM deri sınırına doğru biçimlendirir (yerinde). Köşe/üçgen sayısı değişmez.
-pub fn reshape(skin: &mut ObjPart, nlm: &NlmSkin, bones: &Bones) -> Report {
+pub fn reshape(skin: &mut ObjPart, nlm: &NlmSkin, bones: &Bones, on: &[Region]) -> Report {
     let w = Welded::new(&skin.positions, &skin.indices);
     let normals = w.normals();
-    let zone: Vec<Option<i8>> = crate::par::map(&w.pts, |_| 1, |p| bones.zone_placed(*p));
+    let ids: Vec<usize> = (0..w.pts.len()).collect();
+    let zone: Vec<Option<(Region, i8)>> = crate::par::map(&ids, |_| 1, |&i| bones.label(w.pts[i], normals[i], on));
     let mut weight = zone_weights(&w, &zone);
+    // Başka bölgenin karşıdan bakan derisi (kolun iç yüzü ile göğüs yan duvarı, ikisi de açık bölgede olsa da): normaller
+    // ters (cos < -0,3) ve uzayda yakınsa da az oynar.
+    let all = Grid::new(w.pts.clone(), 0.01);
+    for i in 0..w.pts.len() {
+        if weight[i] <= 0.0 {
+            continue;
+        }
+        let d = all
+            .k_nearest(w.pts[i], 64, GAP + RAMP)
+            .into_iter()
+            .filter(|(j, _)| zone[*j].is_some() && zone[*j] != zone[i] && dot(normals[i], normals[*j]) < -0.3)
+            .map(|(_, d2)| d2.sqrt())
+            .next();
+        if let Some(d) = d {
+            let t = ((d - GAP) / RAMP).clamp(0.0, 1.0);
+            weight[i] = weight[i].min(t * t * (3.0 - 2.0 * t));
+        }
+    }
     // Kola karşıdan bakan gövde derisine (ağda uzak, uzayda yakın: koltuk altı, kolun iç yüzü) yakın köşeler de az
     // oynar. Yoksa kolun iç yüzü gövdeye doğru itilip arka koltuk altı kıvrımında dalga ve kol-gövde arasında oluk
     // yapıyordu (ilk deneme, resim cikti/olcum3).
@@ -547,14 +681,49 @@ pub fn reshape(skin: &mut ObjPart, nlm: &NlmSkin, bones: &Bones) -> Report {
         }
     }
     let active: Vec<bool> = weight.iter().map(|x| *x > 0.0).collect();
-    let idx: Vec<usize> = (0..nlm.placed.len()).filter(|i| nlm.part[*i] != Part::Hand).collect();
-    let grid = Grid::new(idx.iter().map(|i| nlm.placed[*i]).collect(), 0.01);
-    let ids: Vec<usize> = (0..w.pts.len()).collect();
-    let mut data: Vec<Option<f64>> = crate::par::map(&ids, |_| 1, |&i| {
-        let side = zone[i]?;
-        active[i].then(|| target(w.pts[i], normals[i], side, &grid, nlm, &idx)).flatten()
+    let grid = Grid::new(nlm.placed.clone(), 0.01);
+    let raw: Vec<Option<f64>> = crate::par::map(&ids, |_| 1, |&i| {
+        let lab = zone[i]?;
+        active[i].then(|| target(w.pts[i], normals[i], lab, &grid, nlm)).flatten()
     });
+    // NaN: en uygun NLM noktası yassı (bası) sayıldı; veri yok.
+    let flat_hits = raw.iter().filter(|d| d.is_some_and(f64::is_nan)).count();
+    let mut data: Vec<Option<f64>> = raw.iter().map(|d| d.filter(|x| !x.is_nan())).collect();
     let with_target = data.iter().filter(|d| d.is_some()).count();
+    // Bölge başına ham hedef özeti (ölçüm için).
+    let mut per: std::collections::BTreeMap<String, (usize, usize, usize, Vec<f64>)> = Default::default();
+    for i in 0..w.pts.len() {
+        let Some((r, sd)) = zone[i] else { continue };
+        if !active[i] {
+            continue;
+        }
+        let key = format!("{r:?}{}", match sd { 1 => " sol", -1 => " sağ", _ => "" });
+        let e = per.entry(key).or_default();
+        e.0 += 1;
+        match raw[i] {
+            Some(x) if x.is_nan() => e.2 += 1,
+            Some(x) => {
+                e.1 += 1;
+                e.3.push(x * 1000.0);
+            }
+            None => {}
+        }
+    }
+    let regions: Vec<String> = per
+        .into_iter()
+        .map(|(k, (n, t, f, mut v))| {
+            v.sort_by(f64::total_cmp);
+            let q = |p: f64| v.get(((v.len() as f64 - 1.0) * p) as usize).copied().unwrap_or(f64::NAN);
+            format!(
+                "{k}: {n} köşe, hedef %{:.0}, yassı %{:.0}, s ortanca {:+.1} mm (%10 {:+.1}, %90 {:+.1})",
+                100.0 * t as f64 / n.max(1) as f64,
+                100.0 * f as f64 / n.max(1) as f64,
+                q(0.5),
+                q(0.1),
+                q(0.9)
+            )
+        })
+        .collect();
     let first = smooth_fill(&w, &active, &data, LAMBDA, 300);
     // İlk turdan 6 mm'den çok sapan hedefler (yanlış yüzeye düşmüş) atılır.
     let mut rejected = 0;
@@ -572,6 +741,9 @@ pub fn reshape(skin: &mut ObjPart, nlm: &NlmSkin, bones: &Bones) -> Report {
         let y = x.clone();
         x = smooth_fill_from(&w, &active, &none, y);
     }
+    let per_vertex = (0..w.pts.len())
+        .map(|i| (w.pts[i], normals[i], active[i], raw[i].map(|x| x * 1000.0), weight[i] * x[i] * 1000.0))
+        .collect();
     let mut moved = Vec::new();
     let new: Vec<V3> = (0..w.pts.len())
         .map(|i| {
@@ -592,6 +764,9 @@ pub fn reshape(skin: &mut ObjPart, nlm: &NlmSkin, bones: &Bones) -> Report {
     let mut el: Vec<f64> = w.tris.iter().map(|t| dist2(w.pts[t[0]], w.pts[t[1]]).sqrt()).collect();
     el.sort_by(f64::total_cmp);
     Report {
+        regions,
+        flat_hits,
+        per_vertex,
         edge_mm: el.get(el.len() / 2).copied().unwrap_or(0.0) * 1000.0,
         zone: active.iter().filter(|a| **a).count(),
         with_target,
@@ -617,11 +792,17 @@ pub fn apply_to_nodes(nodes: &mut [crate::hra::HraNode], frames: &Frames, nlm_di
     let bones = Bones::new(&frames.to_file());
     let nlm = NlmSkin::build(&body, &map, frames, &bones);
     drop(body);
-    let r = reshape(skin, &nlm, &bones);
+    let on = regions();
+    let r = reshape(skin, &nlm, &bones, &on);
+    for l in &r.regions {
+        println!("deri bölge {l}");
+    }
     println!(
-        "deri (NLM, {ENV}=1): {} NLM deri noktası; kenar {:.1} mm; bölgede {} köşe, hedefli {}, atılan {}; oynama ortanca {:+.1} mm \
+        "deri (NLM, {ENV}=1, bölgeler {on:?}): {} NLM deri noktası (yassı {}), yassı yüzünden hedefsiz {}; kenar {:.1} mm; bölgede {} köşe, hedefli {}, atılan {}; oynama ortanca {:+.1} mm \
          (%5 {:+.1}, %95 {:+.1}); {:.0} sn",
         nlm.placed.len(),
+        nlm.flat.iter().filter(|f| **f).count(),
+        r.flat_hits,
         r.edge_mm,
         r.zone,
         r.with_target,
@@ -784,6 +965,57 @@ mod tests {
         assert!(x[3] > 0.8 && x[3] <= 1.0, "{}", x[3]);
     }
 
+    /// Uygulanan oynama haritası: üç pano (arkadan, önden, soldan), 1,5 mm/piksel, belden yukarısı. Renk: mavi içe,
+    /// kırmızı dışa (±15 mm), açık gri bölge dışı, siyah yassı (bası) sayılıp hedefsiz kalan.
+    fn harita(path: &Path, pv: &[(V3, V3, bool, Option<f64>, f64)]) {
+        let (px, w, h) = (0.0015, 460usize, 640usize);
+        let views: [(V3, V3, V3); 3] = [
+            ([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]), // arkadan: kişinin solu solda
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),   // önden
+            ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),   // soldan
+        ];
+        let ytop = pv.iter().map(|p| p.0[1]).fold(f64::NEG_INFINITY, f64::max) - 0.15;
+        let mut img = vec![255u8; w * 3 * h * 3];
+        for (k, (u, v, view)) in views.iter().enumerate() {
+            let mut zb = vec![f64::NEG_INFINITY; w * h];
+            for (p, n, act, raw, m) in pv {
+                if dot(*n, *view) < 0.2 {
+                    continue;
+                }
+                let (x, y) = (dot(*p, *u) / px + w as f64 / 2.0, (ytop - dot(*p, *v)) / px);
+                let depth = dot(*p, *view);
+                let col = if !act {
+                    [215, 215, 215]
+                } else if raw.is_some_and(f64::is_nan) {
+                    [0, 0, 0]
+                } else {
+                    let t = (m / 15.0).clamp(-1.0, 1.0);
+                    let a = (255.0 * (1.0 - t.abs())) as u8;
+                    if t >= 0.0 { [255, a, a] } else { [a, a, 255] }
+                };
+                for dy in -1i64..=1 {
+                    for dx in -1i64..=1 {
+                        let (xi, yi) = (x as i64 + dx, y as i64 + dy);
+                        if xi < 0 || yi < 0 || xi >= w as i64 || yi >= h as i64 {
+                            continue;
+                        }
+                        let o = yi as usize * w + xi as usize;
+                        if depth > zb[o] {
+                            zb[o] = depth;
+                            let i = (yi as usize * w * 3 + k * w + xi as usize) * 3;
+                            img[i..i + 3].copy_from_slice(&col);
+                        }
+                    }
+                }
+            }
+        }
+        let f = std::fs::File::create(path).unwrap();
+        let mut e = png::Encoder::new(std::io::BufWriter::new(f), (w * 3) as u32, h as u32);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(&img).unwrap();
+    }
+
     fn pca_axis(pts: &[V3]) -> (V3, V3, f64, f64) {
         let (c, ax) = crate::arm::pca(pts);
         let a = ax[0];
@@ -820,6 +1052,8 @@ mod tests {
         drop(parts);
         let t0 = std::time::Instant::now();
         let body = Body::read(&tissue_path(&nlm_dir, &raw_root)).unwrap();
+        let body_n1 = body.n0 + body.nz - 1;
+        println!("masa düzlemi (görüntü y, voksel): {:?}", body.press_plane());
         println!("boş kesitler: {:?}", (0..body.nz).filter(|z| body.missing[*z]).map(|z| z + body.n0).collect::<Vec<_>>());
         let map = NlmToCt::read(&nlm_dir.join("nlm-ince.json")).unwrap();
 
@@ -874,8 +1108,27 @@ mod tests {
         drop(body);
         println!("NLM deri noktası (kol/omuz/el): {} ({:.0} sn)", nlm.placed.len(), t0.elapsed().as_secs_f64());
         let before = skin.positions.clone();
-        let r = reshape(&mut skin, &nlm, &bones);
-        println!("biçimlendirme: {r:?}");
+        let on = regions();
+        let r = reshape(&mut skin, &nlm, &bones, &on);
+        println!("bölgeler {on:?}; yassı NLM noktası {}, yassı yüzünden hedefsiz köşe {}", nlm.flat.iter().filter(|f| **f).count(), r.flat_hits);
+        for l in &r.regions {
+            println!("  {l}");
+        }
+        // El: NLM kesit aralığında mı? El kemiklerinin NLM kesit (n) aralığı, NLM el deri noktası sayısı.
+        for side in [-1i8, 1] {
+            let ns: Vec<f64> = (0..ff.samples.len())
+                .filter(|i| {
+                    let k = &ff.bones[ff.samples[*i].0 as usize].key;
+                    classify(k) == (Part::Hand, side)
+                })
+                .map(|i| map.ct_to_nlm(lps_of(ff.samples[i].1))[2])
+                .collect();
+            let lo = ns.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = ns.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let cnt = (0..nlm.part.len()).filter(|i| nlm.part[*i] == Part::Hand && nlm.side[*i] == side).count();
+            println!("{} el kemikleri NLM n {lo:.0}-{hi:.0} (son kesit {}); NLM el deri noktası {cnt}", if side > 0 { "sol" } else { "sağ" }, body_n1);
+        }
+        harita(&out.join("harita.png"), &r.per_vertex);
 
         // Profil: kemik eksenine dik kesitler.
         let w0 = Welded::new(&before, &skin.indices);

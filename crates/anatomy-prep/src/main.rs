@@ -35,6 +35,7 @@ mod nlm_tissue;
 mod overlap;
 mod par;
 mod pose;
+mod volfield;
 mod obj;
 mod simplify;
 mod stl;
@@ -1249,7 +1250,7 @@ fn direct_surface(
         .map(|p| {
             // `stl::parse`: (x, y, z) mm -> (-x, z, y) m.
             let q = [-p[0], p[2], p[1]].map(|v| f64::from(v) * 1000.0);
-            frames.ct_to_placed(map.nlm_to_ct(q)).map(|v| v as f32)
+            frames.ct_to_placed_tissue(map.nlm_to_ct(q)).map(|v| v as f32)
         })
         .collect();
     Ok(Some(ObjPart {
@@ -1343,6 +1344,19 @@ fn nlm_muscle_outcome(
     NlmOutcome::Fitted { ni, pos, rep }
 }
 
+/// Kol kemiklerinin ağları (humerus, ulna, radius; `frames::Frames::set_bone_meshes`).
+pub(crate) fn arm_bone_meshes(nodes: &[hra::HraNode]) -> Vec<(String, Vec<[f32; 3]>, Vec<u32>)> {
+    nodes
+        .iter()
+        .filter(|n| {
+            ["HUMERUS", "ULNA", "RADIUS"]
+                .iter()
+                .any(|b| ["LEFT", "RIGHT"].iter().any(|s| n.key == format!("BH:{b}_{s}")))
+        })
+        .filter_map(|n| Some((n.key.clone(), n.part.as_ref()?.positions.clone(), n.part.as_ref()?.indices.clone())))
+        .collect()
+}
+
 fn add_nlm_muscles(
     dir: &Path,
     frames: &frames::Frames,
@@ -1360,6 +1374,7 @@ fn add_nlm_muscles(
         return Ok(BTreeSet::new());
     }
     let start = std::time::Instant::now();
+    frames.set_bone_meshes(arm_bone_meshes(nodes));
     let map = nlm::NlmToCt::read(&fp)?;
     let mut labels = nlm_muscles::Labels::read(&lp)?;
     let filled = labels.fill_empty_slices();
