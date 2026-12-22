@@ -32,6 +32,12 @@ use Tree::{Isa, PartOf};
 
 /// Öncelik sırasıyla. Seçim gerekçesi: docs/veri-kaynaklari.md 1.2.
 pub const SYSTEM_ROOTS: &[Root] = &[
+    // 22 Ara 2026: BodyParts3D'de sternum parçaları ve linea alba hiçbir kökün altında değildi ("Diğer"e düşüyordu):
+    // iskelet katmanında sternum yoktu, kas katmanında göğüs-karın ortasında koyu bir şerit kalıyordu.
+    r(Isa, "FMA7486", "manubrium", Skeletal),
+    r(Isa, "FMA7487", "body of sternum", Skeletal),
+    r(Isa, "FMA7488", "xiphoid process", Skeletal),
+    r(Isa, "FMA11336", "linea alba", Muscular),
     r(Isa, "FMA5018", "bone organ", Skeletal),
     r(Isa, "FMA55107", "cartilage organ", Skeletal),
     r(Isa, "FMA7591", "costal cartilage", Skeletal),

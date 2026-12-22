@@ -134,7 +134,8 @@ pub fn anchors(male_fma: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Anchor>>
     push(
         &mut out,
         "sternum",
-        vec!["body of sternum".into()],
+        // BoneHub sternumu manubrium ve ksifoidi de içerir (22 Ara 2026: önceden yalnız gövde eşleniyordu).
+        vec!["manubrium".into(), "body of sternum".into(), "xiphoid process".into()],
         vec!["BH:STERNUM".into()],
         0,
         false,
@@ -282,7 +283,74 @@ pub fn anchors(male_fma: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Anchor>>
             )?;
         }
     }
+    // Bacak ve ayak (23 Ara 2026): aktarımda bacak/ayak kemikleri çapa değildi, alan oralarda kısıtsızdı. Kadında uyluk, kaval,
+    // fibula, diz kapağı VHF'den; ayak kemikleri BoneHub'dan. Erkek ayak kasları (VHF'de olmayan) bunlarla taşınır.
+    for (side, s, vs) in [("left", "LEFT", "Left"), ("right", "RIGHT", "Right")] {
+        let hip = out
+            .iter()
+            .position(|a| a.name == format!("{side} hip bone"))
+            .ok_or_else(|| anyhow::anyhow!("çapa yok: {side} hip bone"))?;
+        let fe = push(&mut out, &format!("{side} femur"), vec![format!("{side} femur")], vec![format!("VHF:{vs}_Bone_Femur")], hip, true)?;
+        push(&mut out, &format!("{side} patella"), vec![format!("{side} patella")], vec![format!("VHF:{vs}_Bone_Patella")], fe, false)?;
+        let ti = push(&mut out, &format!("{side} tibia"), vec![format!("{side} tibia")], vec![format!("VHF:{vs}_Bone_Tibia")], fe, true)?;
+        push(&mut out, &format!("{side} fibula"), vec![format!("{side} fibula")], vec![format!("VHF:{vs}_Bone_Fibula")], ti, true)?;
+        let tarsal = [
+            (format!("{side} talus"), "TALUS"),
+            (format!("{side} calcaneus"), "CALCANEUS"),
+            (format!("navicular bone of {side} foot"), "NAVICULAR"),
+            (format!("{side} cuboid bone"), "CUBOID"),
+            (format!("{side} medial cuneiform bone"), "MEDIAL_CUNEIFORM"),
+            (format!("{side} intermediate cuneiform bone"), "INTERMEDIATE_CUNEIFORM"),
+            (format!("{side} lateral cuneiform bone"), "LATERAL_CUNEIFORM"),
+        ];
+        let mut foot_m: Vec<String> = tarsal.iter().map(|(m, _)| m.clone()).collect();
+        let mut foot_f: Vec<String> = tarsal.iter().map(|(_, f)| format!("BH:{f}_{s}")).collect();
+        for k in 1..=5 {
+            foot_m.push(format!("{side} {} metatarsal bone", ord[k - 1]));
+            foot_f.push(format!("BH:METATARSAL_{k}_{s}"));
+        }
+        let foot = push(&mut out, &format!("{side} foot"), foot_m, foot_f, ti, false)?;
+        for (m, f) in &tarsal {
+            push(&mut out, m, vec![m.clone()], vec![format!("BH:{f}_{s}")], foot, false)?;
+        }
+        let toes = ["big", "second", "third", "fourth", "little"];
+        for k in 1..=5 {
+            let n = format!("{side} {} metatarsal bone", ord[k - 1]);
+            push(&mut out, &n, vec![n.clone()], vec![format!("BH:METATARSAL_{k}_{s}")], foot, true)?;
+            // Erkek modelde olmayan parmak kemiği atlanır (en az biri olmalı).
+            let ph: Vec<String> = ["proximal", "middle", "distal"]
+                .iter()
+                .map(|p| format!("{p} phalanx of {side} {} toe", toes[k - 1]))
+                .filter(|n| male_fma(n).is_some())
+                .collect();
+            if ph.is_empty() {
+                bail!("erkek modelde {side} {} toe kemiği yok", toes[k - 1]);
+            }
+            push(&mut out, &format!("{side} {} toe phalanges", toes[k - 1]), ph, vec![format!("BH:PHALANGE_FOOT_{k}_{s}")], foot, true)?;
+        }
+    }
     Ok(out)
+}
+
+/// VHF bacak setinde karşılığı olmayan alt ekstremite kasları (23 Ara 2026): ayak içi kasları, ayak sırtı kısa kasları, fibularis
+/// brevis/tertius. Bunlar erkekten taşınır; VHF'de olanlar (`is_lower_limb` ve VHF listesi) atlanmaya devam eder.
+pub fn vhf_eksik(name: &str) -> bool {
+    const KEYS: &[&str] = &[
+        "foot",
+        " toe",
+        "hallucis brevis",
+        "digitorum brevis",
+        "quadratus plantae",
+        "abductor hallucis",
+        "adductor hallucis",
+        "fibularis brevis",
+        "fibularis tertius",
+        "lumbrical",
+        "plantar inteross",
+        "dorsal inteross",
+    ];
+    let n = name.to_lowercase();
+    KEYS.iter().any(|k| n.contains(k))
 }
 
 /// Çapa dönüşümlerini bulur (erkek -> kadın, ölçekli). `male(fma)`, `female(key)`: parçalar.
@@ -973,4 +1041,39 @@ mod tests {
         assert_eq!(n, 2);
         assert_eq!(c[0], c[2]);
     }
+}
+
+/// Kiriş (23 Ara 2026, kullanıcı: "kirişleri erkekten al"): VHF'nin uzun bacak kasları ayak bileğinde bitiyor, parmaklara kiriş yok.
+/// Erkek kası (taşınmış) VHF kasının alt ucunun biraz üstünden kesilir, alt parçası "tendon of ..." olarak eklenir; kesik uç VHF kas
+/// karnının içinde kalır. Döner: VHF kas adı (`VHF:<Yan>_Muscle_<ad>`).
+pub fn kiris_vhf(name: &str) -> Option<&'static str> {
+    let n = name.strip_prefix("left ").or_else(|| name.strip_prefix("right "))?;
+    Some(match n {
+        "tibialis anterior" => "TibialisAnterior",
+        "tibialis posterior" => "TibialisPosterior",
+        "extensor digitorum longus" => "ExtensorDigitorumLongus",
+        "extensor hallucis longus" => "ExtensorHallucisLongus",
+        "flexor digitorum longus" => "FlexorDigitorumLongus",
+        "flexor hallucis longus" => "FlexorHallucisLongus",
+        "fibularis longus" => "PeroneusLongus",
+        _ => return None,
+    })
+}
+
+/// Üçgenleri yalnız bütün köşeleri `y < kesim` olanlarla bırakır, kullanılmayan köşeleri atar.
+pub fn alttan_kes(p: &ObjPart, kesim: f32) -> ObjPart {
+    let mut yeni = vec![u32::MAX; p.positions.len()];
+    let mut out = ObjPart::default();
+    for t in p.indices.chunks_exact(3) {
+        if t.iter().all(|&i| p.positions[i as usize][1] < kesim) {
+            for &i in t {
+                if yeni[i as usize] == u32::MAX {
+                    yeni[i as usize] = out.positions.len() as u32;
+                    out.positions.push(p.positions[i as usize]);
+                }
+                out.indices.push(yeni[i as usize]);
+            }
+        }
+    }
+    out
 }

@@ -12,6 +12,7 @@
 //! inclusion_relation tek ebeveynli bir ağaç; sistem ataması için değil, yalnız `parent` için kullanılır.
 
 mod adapt;
+mod aktarim;
 mod ao;
 mod arm;
 mod bonehub;
@@ -28,6 +29,7 @@ mod glb;
 mod hra;
 mod icp;
 mod ja;
+mod mm_aktar;
 mod muscle_split;
 mod nlm;
 mod nlm_muscles;
@@ -345,12 +347,28 @@ fn main() -> Result<()> {
     let models = out.join("models");
     fs::create_dir_all(&models).with_context(|| format!("oluşturulamadı: {}", models.display()))?;
     let mut table = Vec::new();
+    // Erkek taşma düzeltmesi (`RUSTANATOMY_TASMA_ERKEK`, anahtar = FMA): yalnız erkek modelin çıktısına girer.
+    let tasma_erkek = aktarim::tasma_haritasi("RUSTANATOMY_TASMA_ERKEK")?;
+    let mut duzeltilen: BTreeMap<String, Vec<ObjPart>> = BTreeMap::new();
+    for concepts in groups.values() {
+        for (fma, ps) in concepts {
+            if let Some(pos) = tasma_erkek.get(fma) {
+                duzeltilen.insert(fma.clone(), aktarim::bol(ps, pos, fma)?);
+            }
+        }
+    }
+    if !tasma_erkek.is_empty() {
+        println!("taşma düzeltmesi (erkek): {} FMA", duzeltilen.len());
+    }
     for (sys, concepts) in &groups {
         let nodes: Vec<glb::Node> = concepts
             .iter()
             .map(|(fma, ps)| glb::Node {
                 fma,
-                parts: ps.clone(),
+                parts: match duzeltilen.get(fma) {
+                    Some(v) => v.iter().collect(),
+                    None => ps.clone(),
+                },
                 material: shade(fma),
             })
             .collect();
@@ -410,6 +428,27 @@ fn main() -> Result<()> {
             };
             // BT'den çıkarılanlar (hyoid, kostal kıkırdaklar) erkekten alınmaz. Kaslar önce erkekten uyarlanır; NLM'de
             // karşılığı olan kasın erkek hali şablon olup kadının kesit yüzeyine uydurulur (`fit_template.rs`).
+            // Eklem çakışması düzeltmesi (22 Ara 2026, `scripts/aktarim/eklem_ac.py`): `RUSTANATOMY_KEMIK_DUZELT=<tsv>`
+            // satır başına "anahtar dx dy dz" (m); kadın kemiği uyarlamadan önce ötelenir (kaslar ve deri ona göre kurulur).
+            if let Some(p) = std::env::var_os("RUSTANATOMY_KEMIK_DUZELT").filter(|p| !p.is_empty()) {
+                let metin = fs::read_to_string(&p).with_context(|| format!("okunamadı: {}", Path::new(&p).display()))?;
+                let mut k = 0;
+                for satir in metin.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+                    let a: Vec<&str> = satir.split('\t').collect();
+                    anyhow::ensure!(a.len() == 4, "kemik düzeltmesi: bozuk satır {satir:?}");
+                    let d: Vec<f32> = a[1..].iter().map(|x| x.parse::<f32>()).collect::<Result<_, _>>()?;
+                    let n = nodes.iter_mut().find(|n| n.key == a[0]).with_context(|| format!("kemik düzeltmesi: düğüm yok {}", a[0]))?;
+                    if let Some(part) = n.part.as_mut() {
+                        for q in &mut part.positions {
+                            for i in 0..3 {
+                                q[i] += d[i];
+                            }
+                        }
+                        k += 1;
+                    }
+                }
+                println!("kemik düzeltmesi: {k} kemik ötelendi");
+            }
             add_male_adapted(&groups, &name_of, &ct_fmas, &mut nodes, &mut systems_of)?;
         }
         // Önbellek: sadeleştirilmemiş kadın parçaları (cache.rs; NLM kas segmentasyonu gibi işler için). NLM uydurmasından
@@ -439,6 +478,31 @@ fn main() -> Result<()> {
         skin_outside_report(&nodes, &systems_of, "önce");
         pull_muscles_inside_skin(&mut nodes, &systems_of);
         skin_outside_report(&nodes, &systems_of, "sonra");
+        // Taşma düzeltmesi için kadının son hâli (kas, kemik, son deri): `RUSTANATOMY_TASMA_DISA=<dosya>`.
+        if let Some(p) = std::env::var_os("RUSTANATOMY_TASMA_DISA") {
+            let keep = [System::Muscular, System::Skeletal, System::Integumentary];
+            let n = cache::write_parts(
+                Path::new(&p),
+                nodes.iter().filter(|n| systems_of.get(&n.key).is_some_and(|s| keep.contains(s))).filter_map(|n| {
+                    let p = n.part.as_ref()?;
+                    Some((n.key.as_str(), systems_of[&n.key].file_stem(), &p.positions[..], &p.indices[..]))
+                }),
+            )?;
+            println!("taşma dışa yazma: {n} kadın parçası -> {}", Path::new(&p).display());
+        }
+        // Kadın taşma düzeltmesi (`RUSTANATOMY_TASMA`, anahtar = düğüm anahtarı): kasların son konumu.
+        let tasma = aktarim::tasma_haritasi("RUSTANATOMY_TASMA")?;
+        if !tasma.is_empty() {
+            let mut k = 0;
+            for n in nodes.iter_mut() {
+                if let (Some(pos), Some(p)) = (tasma.get(&n.key), n.part.as_mut()) {
+                    anyhow::ensure!(pos.len() == p.positions.len(), "taşma düzeltmesi: {} köşe sayısı uyuşmuyor", n.key);
+                    p.positions = pos.clone();
+                    k += 1;
+                }
+            }
+            println!("taşma düzeltmesi (kadın): {k} parça");
+        }
         // Bitmiş kaslar: tek kas denemesinin (`dene.rs`) komşuları ve "önce" hali.
         cache::write_parts(
             &out.join(cache::DIR).join(cache::FINAL),
@@ -985,6 +1049,10 @@ fn add_male_adapted(
             .map(|x| x.0)
             .collect()
     };
+    if let Some(d) = std::env::var_os("RUSTANATOMY_AKTARIM_DISA") {
+        let female = |k: &str| nodes.iter().find(|n| n.key == k).and_then(|n| n.part.clone());
+        aktarim::write(Path::new(&d), &anchors, &fitted, groups, &female)?;
+    }
     let skin = adapt::Skin::new(&anchors, &male, fitted.clone());
     // Komşu kemiklerin dönme farkı (büyükse doğrusal harmanlama orada kası çökertir).
     let idx = |n: &str| anchors.iter().position(|a| a.name == n);
@@ -1006,7 +1074,7 @@ fn add_male_adapted(
             let Some(name) = name_of(fma) else { continue };
             let take = match sys {
                 System::Muscular => {
-                    if adapt::is_lower_limb(&name) {
+                    if adapt::is_lower_limb(&name) && !adapt::vhf_eksik(&name) && adapt::kiris_vhf(&name).is_none() {
                         skipped += 1;
                         false
                     } else {
@@ -1014,8 +1082,13 @@ fn add_male_adapted(
                     }
                 }
                 System::Skeletal => {
-                    (name.contains("costal cartilage") || name == "hyoid bone")
-                        && !own_fmas.contains(fma)
+                    // Sternum (22 Ara 2026, kullanıcı kararı): BoneHub BT bölütlemesinin sternumu pürüzlü ve parçalı; erkeğin
+                    // sternumu taşınır, `BH:STERNUM` aşağıda çıkarılır.
+                    // Kostal kıkırdaklar da (22 Ara 2026, kullanıcı kararı) erkekten: BT'den çıkanların sternal uçları pürüzlü;
+                    // kadının `CT:` kıkırdakları aşağıda çıkarılır. Hyoid kadının BT'sinden kalır.
+                    name.contains("costal cartilage")
+                        || matches!(name.as_str(), "manubrium" | "body of sternum" | "xiphoid process")
+                        || (name == "hyoid bone" && !own_fmas.contains(fma))
                 }
                 _ => false,
             };
@@ -1038,13 +1111,57 @@ fn add_male_adapted(
     let mut raw_kept = 0;
     // Binme karşılaştırması için özgün erkek kasları (yalnız kas).
     let mut originals: Vec<(String, ObjPart)> = Vec::new();
+    let aktarilmis: BTreeMap<String, Vec<[f32; 3]>> = match std::env::var_os("RUSTANATOMY_AKTARIM") {
+        Some(p) if !p.is_empty() => cache::read_parts(Path::new(&p))?.into_iter().map(|c| (c.key, c.positions)).collect(),
+        _ => BTreeMap::new(),
+    };
+    let mut aktarim_n = 0;
+    let mut kiris_n = 0;
     for (fma, name, sys) in items {
+        // Kiriş: VHF kasının alt ucunun 1 cm üstünden kesim yüksekliği (glTF Y yukarı). VHF kası yoksa kas hiç alınmaz.
+        let kesim: Option<f32> = match adapt::kiris_vhf(&name) {
+            Some(v) => {
+                let yan = if name.starts_with("left ") { "Left" } else { "Right" };
+                let key = format!("VHF:{yan}_Muscle_{v}");
+                match nodes.iter().find(|n| n.key == key).and_then(|n| n.part.as_ref()) {
+                    Some(p) => Some(p.positions.iter().map(|q| q[1]).fold(f32::INFINITY, f32::min) + 0.01),
+                    None => {
+                        println!("uyarı: kiriş için {key} yok, {name} alınmadı");
+                        continue;
+                    }
+                }
+            }
+            None => None,
+        };
+        let name = if kesim.is_some() { format!("tendon of {name}") } else { name };
         let ps = male(&fma);
         let mut merged = ObjPart::default();
         for p in ps {
             let base = merged.positions.len() as u32;
             merged.positions.extend(&p.positions);
             merged.indices.extend(p.indices.iter().map(|i| i + base));
+        }
+        // Anatomi aktarımı (`aktarim.rs`, `scripts/aktarim/`): bütün beden tek hacim alanıyla taşınmış hâl varsa o alınır.
+        if let Some(pos) = aktarilmis.get(&format!("MALE:{fma}")) {
+            anyhow::ensure!(pos.len() == merged.positions.len(), "aktarım: {fma} köşe sayısı uyuşmuyor");
+            let mut part = ObjPart { positions: pos.clone(), indices: merged.indices.clone(), ..Default::default() };
+            aktarim_n += 1;
+            if let Some(c) = kesim {
+                part = adapt::alttan_kes(&part, c);
+                kiris_n += 1;
+                muscles += 1;
+            } else if sys == System::Muscular {
+                originals.push((fma.clone(), merged.clone()));
+                muscles += 1;
+            } else {
+                other += 1;
+            }
+            let key = format!("MALE:{fma}");
+            part.file_id = fma.clone();
+            part.concept = Some(key.clone());
+            systems.insert(key.clone(), sys);
+            new_nodes.push(hra::HraNode { key, name, ontology: Some(fma), parent: Some(group.clone()), part: Some(part) });
+            continue;
         }
         // Yumuşatılmış hâl ham hâlden bozuksa (el içi kaslarında oluyor: parmak kemikleri farklı dönüyor) ham kalır.
         let (mut part, rep) = {
@@ -1058,7 +1175,10 @@ fn add_male_adapted(
                 s
             }
         };
-        if sys == System::Muscular {
+        if let Some(c) = kesim {
+            part = adapt::alttan_kes(&part, c);
+            kiris_n += 1;
+        } else if sys == System::Muscular {
             reps.push((fma.clone(), rep));
             originals.push((fma.clone(), merged.clone()));
         }
@@ -1079,6 +1199,10 @@ fn add_male_adapted(
             part: Some(part),
         });
     }
+    if !aktarilmis.is_empty() {
+        println!("uyarlama: {aktarim_n} parça anatomi aktarımından (RUSTANATOMY_AKTARIM)");
+    }
+    println!("uyarlama: {kiris_n} kiriş erkekten (VHF uzun bacak kaslarının ayak bileği altı)");
     male_overlap_report(&originals, &new_nodes);
     // Teşhis dökümü (`ADAPT_DUMP=<dosya>`): özgün erkek kasları (`ORIG:<FMA>`) ve kemikleri (`ORIGBONE:<FMA>`),
     // önbellek biçiminde (`cache.rs`); `forearm_view` testi okur.
@@ -1118,7 +1242,21 @@ fn add_male_adapted(
         )?;
         println!("uyarlama dökümü: {n} parça -> {}", Path::new(&path).display());
     }
+    let kikirdak: BTreeSet<String> = new_nodes
+        .iter()
+        .filter(|n| n.name.contains("costal cartilage"))
+        .filter_map(|n| n.ontology.clone())
+        .collect();
+    let sternum_erkekten = new_nodes.iter().filter(|n| matches!(n.name.as_str(), "manubrium" | "body of sternum" | "xiphoid process")).count();
     nodes.extend(new_nodes);
+    let once = nodes.len();
+    nodes.retain(|n| !n.key.strip_prefix("CT:").is_some_and(|f| kikirdak.contains(f)));
+    println!("uyarlama: kostal kıkırdaklar erkekten ({}), kadının BT kıkırdağı çıkarıldı: {}", kikirdak.len(), once - nodes.len());
+    if sternum_erkekten == 3 {
+        nodes.retain(|n| n.key != "BH:STERNUM");
+        systems.remove("BH:STERNUM");
+        println!("uyarlama: sternum erkekten (3 parça), BH:STERNUM çıkarıldı");
+    }
     // Taşımanın bozduğu üçgenler (özgün erkek ağına göre): ortanca, %90'lık, en kötü 5.
     let mut f: Vec<f64> = reps.iter().map(|r| r.1.flipped_pct).collect();
     let mut g: Vec<f64> = reps.iter().map(|r| r.1.stretched_pct).collect();

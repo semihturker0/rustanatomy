@@ -132,3 +132,15 @@ MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri li
   yazar (telif satırı + lisansın tamamı); dağıtılan her pakete bu dosya girer. Font tek başına satılamaz (şart 1).
 - Değişiklik: yalnız kullanılan karakterler (Japonca terimler, kana, CJK noktalama, tam genişlikli biçimler) `skera`
   ile ayıklandı (`anatomy-prep/src/font.rs`).
+
+## MuscleMap tüm vücut kas segmentasyon modeli (eklendi 20 Ara 2026)
+
+> MuscleMap Toolbox, Contrast-Agnostic Wholebody Muscle Segmentation Model Weights v1.4, doi:10.5281/zenodo.21929873, MIT License,
+> Copyright (c) 2023 MuscleMap.
+
+- Lisans: MIT (Zenodo kayıt metaverisi `mit-license` ve kayıttaki `LICENSE` dosyası, 20 Ara 2026'da birebir okundu). Kod deposu
+  (github.com/MuscleMap/MuscleMap) da MIT.
+- Kullanım: ağırlıklar kadının kendi BT'sinden (BoneHub, Andreassen, NLM) kas segmentasyonu üretmek için Rust'ta çalıştırılacak; ağırlıklar
+  depoya ve uygulamaya girmez. MIT şartı: ağırlıklar dağıtılırsa telif notu ve lisans metni birlikte verilir.
+- Önerilen alıntı (araç): Wesselink EO vd., MuscleMap: An Open-Source, Community-Supported Consortium for Whole-Body Quantitative MRI of
+  Muscle. J Imaging 2024;10(11):262. doi:10.3390/jimaging10110262.

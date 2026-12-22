@@ -446,3 +446,11 @@ Yalnız okumak için (`data/raw/kitaplar/`, git dışı); görselleri uygulamaya
   kesitleri şekil 413 ve 417 (Eycleshymer ve Schoemaker'dan). ABD'de kamu malı; Türkiye'deki süresi doğrulanmadı.
 - Berry, *A Clinical Atlas of Sectional and Topographical Anatomy*, 1911 (`cu31924024791646`): ABD'de 1929 öncesi;
   kayıtta telif bilgisi yok, Türkiye'deki süresi doğrulanmadı.
+
+**MuscleMap tüm vücut kas segmentasyon modeli v1.4** (20 Ara 2026; Zenodo `10.5281/zenodo.21929873`, MIT, birebir okundu)
+`data/raw/musclemap/`: `contrast_agnostic_wholebody_model.pth` (104 884 148 bayt), `contrast_agnostic_wholebody_model.json` (mimari ve 113
+etiket), `LICENSE`, `zenodo-kayit.json`, `SHA256SUMS`. MD5'ler Zenodo'nun yayımladığıyla aynı (pth `910b722a…af97`). SHA-256 pth
+`45dfa284…a16c`. Mimari (json'dan): 2B MONAI UNet, 1 giriş, 114 çıkış, kanallar 64-128-256-512-1024, adımlar 2, 2 artık birim, instance
+norm, LeakyReLU; çıkarım dilim dilim, 256x256 pencere, düzlem içi 1 mm (z korunur), sıfır olmayan voksellerde yoğunluk normalizasyonu.
+Kapsam: boyun, omuz (deltoid, supraspinatus, infraspinatus, subscapularis), sırt, karın, pelvis, uyluk, bacak; kol, ön kol, pectoralis YOK.
+Eğitim verisi canlı hastalar (MR + BT); kadavra BT'sinde başarısı bilinmiyor. Rust'a taşınacak (kullanıcı kararı 20 Ara: bütün ortamlar Rust).

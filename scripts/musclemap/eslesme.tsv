@@ -1,0 +1,95 @@
+# MuscleMap etiketi -> proje anahtarı (labels.bin anahtarı). Bire-çok olabilir: hedef_hazirla.py MM bölgesini bu anahtarlar arasında
+# mevcut NLM etiketlerine en yakınlığa göre böler. Kaynak: karsilastir.py KURALLAR + parts.json adları (21 Ara 2026, otomatik); elle düzeltilebilir.
+mm_deger	mm_anatomi	mm_taraf	anahtar	proje_adi
+7221	adductor brevis	left	VHF:Left_Muscle_AdductorBrevis	adductor brevis
+7211	adductor longus	left	VHF:Left_Muscle_AdductorLongus	adductor longus
+7201	adductor magnus	left	VHF:Left_Muscle_AdductorMagnus	adductor magnus
+6121	gluteus maximus	left	VHF:Left_Muscle_GluteusMaximus	gluteus maximus
+6111	gluteus medius	left	VHF:Left_Muscle_GluteusMedius	gluteus medius
+6101	gluteus minimus	left	VHF:Left_Muscle_GluteusMinimus	gluteus minimus
+7151	gracilis	left	VHF:Left_Muscle_Gracilis	gracilis
+6141	iliacus	left	VHF:Left_Muscle_Iliacus	iliacus
+6221	gemelli and quadratus femoris	left	VHF:Left_Muscle_InferiorGemellus	inferior gemellus
+6211	obturator externus	left	VHF:Left_Muscle_ObturatorExternus	obturator externus
+6201	obturator internus	left	VHF:Left_Muscle_ObturatorInternus	obturator internus
+6191	pectineus	left	VHF:Left_Muscle_Pectineus	pectineus
+6181	piriformis	left	VHF:Left_Muscle_Piriformis	piriformis
+5121	psoas major	left	VHF:Left_Muscle_PsoasMajor	psoas major
+6221	gemelli and quadratus femoris	left	VHF:Left_Muscle_QuadratusFemoris	quadratus femoris
+7131	rectus femoris	left	VHF:Left_Muscle_RectusFemoris	rectus femoris
+7141	sartorius	left	VHF:Left_Muscle_Sartorius	sartorius
+7171	semitendinosus	left	VHF:Left_Muscle_Semitendinosus	semitendinosus
+6221	gemelli and quadratus femoris	left	VHF:Left_Muscle_SuperiorGemellus	superior gemellus
+6131	tensor fasciae latae	left	VHF:Left_Muscle_TensorFasciaeLatae	tensor fasciae latae
+7111	vastus intermedius	left	VHF:Left_Muscle_VastusIntermedius	vastus intermedius
+7101	vastus lateralis	left	VHF:Left_Muscle_VastusLateralis	vastus lateralis
+7121	vastus medialis	left	VHF:Left_Muscle_VastusMedialis	vastus medialis
+7222	adductor brevis	right	VHF:Right_Muscle_AdductorBrevis	adductor brevis
+7212	adductor longus	right	VHF:Right_Muscle_AdductorLongus	adductor longus
+7202	adductor magnus	right	VHF:Right_Muscle_AdductorMagnus	adductor magnus
+6122	gluteus maximus	right	VHF:Right_Muscle_GluteusMaximus	gluteus maximus
+6112	gluteus medius	right	VHF:Right_Muscle_GluteusMedius	gluteus medius
+6102	gluteus minimus	right	VHF:Right_Muscle_GluteusMinimus	gluteus minimus
+7152	gracilis	right	VHF:Right_Muscle_Gracilis	gracilis
+6142	iliacus	right	VHF:Right_Muscle_Iliacus	iliacus
+6222	gemelli and quadratus femoris	right	VHF:Right_Muscle_InferiorGemellus	inferior gemellus
+6212	obturator externus	right	VHF:Right_Muscle_ObturatorExternus	obturator externus
+6202	obturator internus	right	VHF:Right_Muscle_ObturatorInternus	obturator internus
+6192	pectineus	right	VHF:Right_Muscle_Pectineus	pectineus
+6182	piriformis	right	VHF:Right_Muscle_Piriformis	piriformis
+5122	psoas major	right	VHF:Right_Muscle_PsoasMajor	psoas major
+6222	gemelli and quadratus femoris	right	VHF:Right_Muscle_QuadratusFemoris	quadratus femoris
+7132	rectus femoris	right	VHF:Right_Muscle_RectusFemoris	rectus femoris
+7142	sartorius	right	VHF:Right_Muscle_Sartorius	sartorius
+6222	gemelli and quadratus femoris	right	VHF:Right_Muscle_SuperiorGemellus	superior gemellus
+6132	tensor fasciae latae	right	VHF:Right_Muscle_TensorFasciaeLatae	tensor fasciae latae
+7112	vastus intermedius	right	VHF:Right_Muscle_VastusIntermedius	vastus intermedius
+7102	vastus lateralis	right	VHF:Right_Muscle_VastusLateralis	vastus lateralis
+4102	rhomboid	right	MALE:FMA13381	right rhomboid major
+4101	rhomboid	left	MALE:FMA13382	left rhomboid major
+4102	rhomboid	right	MALE:FMA13383	right rhomboid minor
+4101	rhomboid	left	MALE:FMA13384	left rhomboid minor
+1142	sternocleidomastoid	right	MALE:FMA13408	right sternocleidomastoid
+1141	sternocleidomastoid	left	MALE:FMA13409	left sternocleidomastoid
+2112	subscapularis	right	MALE:FMA13414	right subscapularis
+2111	subscapularis	left	MALE:FMA13415	left subscapularis
+1132	splenius capitis	right	MALE:FMA22728	right splenius capitis
+1131	splenius capitis	left	MALE:FMA22729	left splenius capitis
+5112	erector spinae	right	MALE:FMA22740	right iliocostalis lumborum
+5111	erector spinae	left	MALE:FMA22741	left iliocostalis lumborum
+5112	erector spinae	right	MALE:FMA22742	right iliocostalis thoracis
+5112	erector spinae	right	MALE:FMA22744	right iliocostalis cervicis
+5111	erector spinae	left	MALE:FMA22745	left iliocostalis cervicis
+5112	erector spinae	right	MALE:FMA22751	right longissimus thoracis
+5111	erector spinae	left	MALE:FMA22753	left longissimus thoracis
+5112	erector spinae	right	MALE:FMA22754	right longissimus capitis
+5111	erector spinae	left	MALE:FMA22756	left longissimus capitis
+5112	erector spinae	right	MALE:FMA22757	right longissimus cervicis
+5111	erector spinae	left	MALE:FMA22758	left longissimus cervicis
+5112	erector spinae	right	MALE:FMA22779	right spinalis thoracis
+5111	erector spinae	left	MALE:FMA22780	left spinalis thoracis
+1112	semispinalis cervicis and multifidus	right	MALE:FMA22874	right semispinalis cervicis
+1111	semispinalis cervicis and multifidus	left	MALE:FMA22875	left semispinalis cervicis
+1122	semispinalis capitis	right	MALE:FMA22876	right semispinalis capitis
+1121	semispinalis capitis	left	MALE:FMA22877	left semispinalis capitis
+1102	levator scapulae	right	MALE:FMA32540	right levator scapulae
+1101	levator scapulae	left	MALE:FMA32541	left levator scapulae
+2102	supraspinatus	right	MALE:FMA32544	right supraspinatus
+2101	supraspinatus	left	MALE:FMA32545	left supraspinatus
+2122	infraspinatus	right	MALE:FMA32547	right infraspinatus muscle
+1162	trapezius	right	MALE:FMA33581	ascending part of right trapezius
+1161	trapezius	left	MALE:FMA33583	ascending part of left trapezius
+1162	trapezius	right	MALE:FMA33584	transverse part of right trapezius
+1161	trapezius	left	MALE:FMA33585	transverse part of left trapezius
+1162	trapezius	right	MALE:FMA33586	descending part of right trapezius
+1161	trapezius	left	MALE:FMA33587	descending part of left trapezius
+2142	deltoid	right	MALE:FMA34680	clavicular part of right deltoid
+2141	deltoid	left	MALE:FMA34681	clavicular part of left deltoid
+2142	deltoid	right	MALE:FMA34682	acromial part of right deltoid
+2141	deltoid	left	MALE:FMA34683	acromial part of left deltoid
+2142	deltoid	right	MALE:FMA34684	spinal part of right deltoid
+2141	deltoid	left	MALE:FMA34685	spinal part of left deltoid
+1151	longus colli	left	MALE:FMA46284	superior oblique part of left longus colli
+1151	longus colli	left	MALE:FMA46286	vertical intermediate part of left longus colli
+1151	longus colli	left	MALE:FMA46288	inferior oblique part of left longus colli
+# Not: semispinalis thoracis (FMA22872/3) ve interspinalis thoracis (FMA22890/1) erector spinae DEĞİL; eşlenmedi. longissimus capitis/cervicis ve iliocostalis cervicis MuscleMap erector'unun kapsamında mı doğrulanmadı (sırt ajanı baksın).
