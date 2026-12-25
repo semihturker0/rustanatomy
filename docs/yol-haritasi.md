@@ -194,6 +194,11 @@ Japonca font yok (düğme "Japanese"; 13 Ara 2026 eklendi, Faz 3), wasm 27 MB s�
 
 ## Faz 4 - Öğrenme
 - [ ] quiz: "göster, adını bul" / "adı ver, parçayı bul"
+  - Fikir notu (25 Ara 2026, karar değil; örnek: [Anatomy-Atlas](https://github.com/SampleSize1/Anatomy-Atlas), kod MIT):
+    üç kip (Keşfet / Öğren / Test); Öğren'de yanlış bilinen parça birkaç soru sonra yeniden sorulur; tekrar
+    zamanlaması FSRS (aralıklı tekrar, Anki'de de var); ilerleme tarayıcıda saklanır, hesap yok.
+  - Modelleri (Z-Anatomy, CC BY-SA 4.0) ve Türkçe adları alınmaz. Koddan parça alınırsa MIT bildirimi eklenir.
+- [ ] kas soyma (fikir, aynı örnek): tıklanan kas gizlenir, altı görünür; kaslar katman katman açılır (tümü / orta / derin / en derin)
 - [ ] kesit düzlemi
 - [ ] favoriler (yerel depolama)
 
