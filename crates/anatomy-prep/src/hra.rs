@@ -323,7 +323,15 @@ fn split_glb(b: &[u8]) -> Result<(&[u8], &[u8])> {
 /// Kaynakta etiketi ve ontolojisi yanlış olan düğümler: (düğüm, doğru etiket, doğru ontoloji).
 /// Alt pulmoner venler: `_R_inf` düğümü kişinin sağında (aynı dosyada üst venler ve öbür `_R` düğümleri de orada), ama
 /// etiketi "left inferior pulmonary vein" / FMA:49913; `_L_inf` için tersi. Düğüm adı konumla tutarlı, etiket ters.
-const LABEL_FIXES: [(&str, &str, &str); 2] = [
+/// 28 Ara 2026: iki toplardamarın etiketi atardamarınki (superior rectal / superior mesenteric artery); düğüm adı doğru.
+/// FMA kimlikleri FMA 5.1.0 ve BodyParts3D 4.0 listesinden.
+const LABEL_FIXES: [(&str, &str, &str); 4] = [
+    ("VH_F_superior_rectal_vein", "superior rectal vein", "FMA:15393"),
+    (
+        "VH_F_inferior_mesenteric_vein",
+        "inferior mesenteric vein",
+        "FMA:15391",
+    ),
     (
         "VH_F_pulmonary_vein_R_inf",
         "right inferior pulmonary vein",

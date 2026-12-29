@@ -195,6 +195,55 @@ pub fn keep_gap_from_env() -> Option<KeepGap> {
     (w > 0.0).then_some(KeepGap { weight: w })
 }
 
+/// `RUSTANATOMY_CENE=1`: mandibula HRA alt dişlerine ICP yerine BT'deki eklem yerinden konur (28 Ara 2026). ICP'li
+/// yerleşimde kondiller eklemden 36-42 mm uzaktaydı ve çene beyne değiyordu. Varsayılan kapalı.
+fn jaw_joint_from_env() -> bool {
+    std::env::var("RUSTANATOMY_CENE").is_ok_and(|v| v.trim() == "1")
+}
+
+/// BT'de ağız açık. Kapanış: kondil orta noktası çevresinde ~9° dönme ve kondillerin ~2,8 mm geri kayması; dişler
+/// kapanacak biçimde `data/raw/agiz-oturtma` denemesinde (28 Ara 2026) bulundu. Dönme vektörü (radyan) ve
+/// o noktanın kayması (metre); ikisi de `close_jaw`'ın bulduğu orta noktaya göre, nokta kuralı değişirse yeniden hesaplanmalı.
+const JAW_CLOSE_ROT: V3 = [-0.15374, 0.00458, 0.03345];
+const JAW_CLOSE_SHIFT: V3 = [0.00003, 0.0028, -0.00286];
+
+/// Yerleştirilmiş (sağ x < 0, yukarı +y, ön +z) mandibula noktalarından kapanış hareketi ve kondil orta noktası.
+/// Kondil: her yanda arka yarının en üst 9 mm'si.
+fn close_jaw(points: &[V3]) -> Option<(Similarity, V3)> {
+    let median = |mut v: Vec<f64>| -> Option<f64> {
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() / 2).copied()
+    };
+    let mx = median(points.iter().map(|p| p[0]).collect())?;
+    let mut mid = [0.0; 3];
+    for sign in [-1.0, 1.0] {
+        let side: Vec<&V3> = points.iter().filter(|p| (p[0] - mx) * sign > 0.0).collect();
+        let mz = median(side.iter().map(|p| p[2]).collect())?;
+        let back: Vec<&V3> = side.into_iter().filter(|p| p[2] < mz).collect();
+        let top = back.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for p in back.iter().filter(|p| p[1] > top - 0.009) {
+            for i in 0..3 {
+                lo[i] = lo[i].min(p[i]);
+                hi[i] = hi[i].max(p[i]);
+            }
+        }
+        if lo[0] > hi[0] {
+            return None;
+        }
+        for i in 0..3 {
+            mid[i] += (lo[i] + hi[i]) / 4.0;
+        }
+    }
+    let angle = JAW_CLOSE_ROT.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let rot = crate::arm::rot_axis(JAW_CLOSE_ROT.map(|x| x / angle), angle);
+    let mut close = crate::arm::about(mid, rot);
+    for i in 0..3 {
+        close.trans[i] += JAW_CLOSE_SHIFT[i];
+    }
+    Some((close, mid))
+}
+
 /// Kürek kemiğinin kaburgaya bakan yüzü: BT'de kafese `COSTAL_M`'den yakın noktalar.
 const COSTAL_M: f64 = 0.04;
 
@@ -716,7 +765,18 @@ pub fn place<'a>(
             opts(0.2, 0.03),
             s.transform,
         );
-        let mand = m.transform.inverse();
+        let mand = if jaw_joint_from_env() {
+            let placed: Vec<icp::V3> = find("SKULL_MANDIBLE")?
+                .positions
+                .iter()
+                .map(|p| skull.apply(p.map(f64::from)))
+                .collect();
+            let (close, mid) = close_jaw(&placed).context("mandibula: kondil bulunamadı")?;
+            println!("bonehub çene: BT'deki eklem yerinden {:.1}° kapatıldı (kondil ortası {mid:.3?})", close.angle_deg());
+            close.compose(&skull)
+        } else {
+            m.transform.inverse()
+        };
         println!(
             "bonehub baş: kafatası rms {:.2} mm (C2'ye göre {:.1}° fark), mandibula rms {:.2} mm (kafatasına göre {:.1}°)",
             s.rms * 1000.0,
@@ -863,6 +923,27 @@ pub fn group_name(region: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Kapanış katı bir harekettir (~9°), çene ucunu (önde, altta) yukarı kaldırır, kondili birkaç mm oynatır.
+    #[test]
+    fn jaw_closes_about_condyles() {
+        let mut p: Vec<V3> = Vec::new();
+        for x in [-0.05, 0.05] {
+            for i in 0..=20 {
+                let t = i as f64 / 20.0;
+                p.push([x, 0.73 - 0.06 * t, -0.05 + 0.01 * t]); // ramus, tepesi kondil
+                p.push([x * (1.0 - 0.8 * t), 0.67 - 0.01 * t, -0.04 + 0.08 * t]); // gövde
+            }
+        }
+        let (c, mid) = close_jaw(&p).unwrap();
+        assert!((c.angle_deg() - 9.02).abs() < 0.05, "{}", c.angle_deg());
+        assert!(mid[0].abs() < 1e-9 && mid[1] > 0.72);
+        let chin = [0.0, 0.66, 0.04];
+        assert!(c.apply(chin)[1] > chin[1] + 0.01);
+        let moved: f64 = (0..3).map(|i| (c.apply(mid)[i] - mid[i]).powi(2)).sum::<f64>().sqrt();
+        assert!(moved < 0.005);
+    }
+
     use std::path::Path;
 
     #[test]
