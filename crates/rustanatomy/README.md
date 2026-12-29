@@ -14,9 +14,10 @@ trunk serve                     # bu klasörden; web, http://localhost:8080 (ass
 |---|---|
 | `main.rs` | uygulama kurulumu, ışık, glb yükleme, egui paneli |
 | `camera.rs` | orbit kamera: fare (sol döndür, sağ kaydır, tekerlek) + dokunmatik (1 parmak döndür, 2 parmak yakınlaştır/kaydır) |
+| `quiz.rs` | quiz: "adı verilen yapıyı bul" ve "işaretli yapının adını seç"; mantık ve testler `anatomy-core/src/quiz.rs` |
 | `index.html` | trunk giriş sayfası (canvas `#bevy`) |
 
 Planlanan: `loader.rs` (parts.json, terms.json, tembel sistem yükleme), `picking.rs` (tıkla, vurgula,
-izole et, X-ray), `ui/` (dil, arama, katmanlar, bilgi kartı, Hakkında), `quiz.rs`, `i18n/`.
+izole et, X-ray), `ui/` (dil, arama, katmanlar, bilgi kartı, Hakkında), `i18n/`.
 
 Japonca için CJK destekli font gerekir (egui varsayılan fontu Japonca göstermez).

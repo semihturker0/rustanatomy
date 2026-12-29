@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+pub mod quiz;
 pub mod search;
 
 /// FMA (Foundational Model of Anatomy) kimliği, örn. "FMA7088".

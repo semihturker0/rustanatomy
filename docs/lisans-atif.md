@@ -84,15 +84,14 @@ MIT OR Apache-2.0 önerilir (Rust ekosisteminin alışılmış ikilisi). Veri li
 - Telif durumu: NLM politikası ABD devlet eserlerinin telife tabi olmadığını söyler
   (https://www.nlm.nih.gov/web_policies.html); VHP görüntülerinin devlet eseri sayılıp sayılmadığı
   doğrulanmadı. Bkz. `docs/veri-kaynaklari.md` 3.6.
-- Uygulamada henüz gösterilmiyor (kadın görünümünde panelde yalnız HRA yazıyor; "Revizyon" listesindeki atıf
-  maddesiyle birlikte yapılacak).
+- Uygulamada kadın görünümünde panelde gösterilir (28 Ara 2026: HRA, BodyParts3D, BoneHub, Andreassen vd. ve NLM notu).
 - **NLM renkli kesitlerinden türetilen kaslar** (`NLM:<FMA>`, 13 Ara 2026): kaynak doğrudan NLM verisi (üçüncü taraf
   veri seti değil). Aynı ibare gerekir ("Courtesy of the U.S. National Library of Medicine.") ve yukarıdaki notun
   bu kaslar için hâli: "Bu kaslar Visible Human Project renkli kesitlerinden bu projede segmente edilmiştir ve
   NLM'nin en güncel verisini yansıtmayabilir. NLM bu uygulamayı onaylamamıştır." Kesitler kadının BT'sine
   (BoneHub, Andreassen vd. hizalı BT'si) hizalanıp BoneHub kemik dönüşümleriyle yerleştirildiği için BoneHub ve
   Andreassen vd. atıfları da geçerli. Değişiklik notu: kas dokusu renkten ayrıldı, kaslara bölündü, yüzeye çevrildi,
-  BT'ye hizalandı, sadeleştirildi. Panelde henüz atıf yok (yukarıdaki maddeyle birlikte yapılacak).
+  BT'ye hizalandı, sadeleştirildi. Paneldeki NLM notu bu kasları da kapsar.
 
 ## Utah omuz ve humerus modelleri (eklendi 12 Ara 2026; kadın dirsek ucu için)
 

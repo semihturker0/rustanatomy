@@ -9,6 +9,7 @@ mod data;
 mod font;
 mod layers;
 mod picking;
+mod quiz;
 #[cfg(not(target_arch = "wasm32"))]
 mod snapshot;
 
@@ -20,6 +21,7 @@ use camera::{OrbitCamera, OrbitCameraPlugin};
 use data::{DataPlugin, Parts, Search, Terms};
 use layers::{LayerState, Layers, LayersPlugin};
 use picking::{Selection, SelectionPlugin, SkinXRay, ViewMode};
+use quiz::{Quiz, QuizPlugin};
 
 /// Masaüstünde workspace kökündeki assets/; web'de sayfanın yanındaki assets/.
 #[cfg(not(target_arch = "wasm32"))]
@@ -85,6 +87,7 @@ const KEY_DIR: Vec3 = Vec3::new(-0.4, -0.45, -0.8);
 /// Pencereli uygulama ile ekran görüntüsü modunun ortak parçaları.
 fn add_common(app: &mut App) {
     app.add_plugins((OrbitCameraPlugin, DataPlugin, SelectionPlugin, LayersPlugin))
+        .add_plugins(QuizPlugin)
         .insert_resource(UiLang(Lang::En))
         .insert_resource(ClearColor(Color::srgb(0.12, 0.13, 0.15)))
         // Ortam ışığı modelin karanlık kalmaması için yeterli; hacmi yönlü ışıklar verir.
@@ -338,6 +341,25 @@ fn body_bounds(parts: &Parts, body: Body) -> Option<(Vec3, Vec3)> {
         .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
 
+/// Panelin altı: kamera yardımı ve kaynak atfı.
+fn footer(ui: &mut egui::Ui, body: Body) {
+    ui.small("Sol sürükle: döndür · Sağ: kaydır · Tekerlek / iki parmak: yakınlaştır");
+    match body {
+        Body::Female => {
+            // Metinler docs/lisans-atif.md ile aynı tutulur (CC BY 4.0 ve NLM şartları).
+            ui.small("Veriler (CC BY 4.0, hepsi değiştirildi):");
+            ui.small("• Human Reference Atlas (HuBMAP), 3D Reference Organs, female");
+            ui.small("• BodyParts3D, © The Database Center for Life Science (erkekten uyarlanan parçalar)");
+            ui.small("• Visible-Human-3d-Models, S. H. Alavi, M. Asseln, 2026, doi:10.57967/hf/10464");
+            ui.small("• Andreassen vd. 2023, Sci Data 10, 34, doi:10.1038/s41597-022-01905-2");
+            ui.small("Courtesy of the U.S. National Library of Medicine. NLM bu uygulamayı onaylamamıştır; modeller NLM'nin en güncel verisini yansıtmayabilir.");
+        }
+        Body::Male => {
+            ui.small("BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)");
+        }
+    }
+}
+
 /// Arama kutusunun metni (kareler arasında kalır).
 #[derive(Default)]
 struct SearchText(String);
@@ -357,6 +379,7 @@ fn side_panel(
     mut query: Local<SearchText>,
     ja_font: Res<font::JaFont>,
     mut cams: Query<&mut OrbitCamera>,
+    mut quiz: ResMut<Quiz>,
 ) -> Result {
     let lang_now = lang.0;
     let tr = lang_now == Lang::Tr;
@@ -379,18 +402,39 @@ fn side_panel(
             });
             ui.separator();
 
+            // Quiz sürerken panelin geri kalanı gizli: arama ve seçim bilgisi cevabı söyler.
+            if quiz.running() {
+                quiz::round_ui(ui, &mut quiz, &terms, lang_now);
+                ui.separator();
+                footer(ui, body_now);
+                return;
+            }
+
             // Beden: BodyParts3D erkek ya da HRA kadın (ayrı kaynak, birlikte gösterilmez).
             ui.horizontal(|ui| {
                 ui.label(if tr { "Beden:" } else { "Body:" });
                 for b in Body::ALL {
-                    if ui.selectable_label(body_now == b, body_label(b, lang_now)).clicked() {
+                    if ui
+                        .selectable_label(body_now == b, body_label(b, lang_now))
+                        .clicked()
+                    {
                         switch_body = Some(b);
                     }
                 }
             });
             // Deri saydam: iç yapılar görünür, deriye taşan damar/fasya sorunu da kaybolur.
             let mut s = skin.0;
-            if ui.checkbox(&mut s, if tr { "Deri saydam" } else { "Transparent skin" }).changed() {
+            if ui
+                .checkbox(
+                    &mut s,
+                    if tr {
+                        "Deri saydam"
+                    } else {
+                        "Transparent skin"
+                    },
+                )
+                .changed()
+            {
                 skin.0 = s;
             }
             ui.separator();
@@ -467,6 +511,17 @@ fn side_panel(
                     });
                 }
             });
+            ui.separator();
+
+            // Quiz: açık katmanlar ve terimler yüklenmeden başlatılamaz.
+            let ready = !parts.0.is_empty()
+                && !search.0.is_empty()
+                && System::ALL
+                    .iter()
+                    .all(|s| layers.state(*s, &assets) != LayerState::Loading);
+            if let Some(id) = quiz::menu_ui(ui, &mut quiz, &terms, lang_now, ready) {
+                go_to = Some(id);
+            }
             ui.separator();
 
             // Seçili parça
@@ -550,15 +605,7 @@ fn side_panel(
             }
 
             ui.separator();
-            ui.small("Sol sürükle: döndür · Sağ: kaydır · Tekerlek / iki parmak: yakınlaştır");
-            match body_now {
-                Body::Female => {
-                    ui.small("Human Reference Atlas (HuBMAP), 3D Reference Organs, CC BY 4.0 (değiştirildi)");
-                }
-                Body::Male => {
-                    ui.small("BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)");
-                }
-            }
+            footer(ui, body_now);
         });
 
     if let Some(body) = switch_body {

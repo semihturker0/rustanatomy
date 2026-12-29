@@ -10,6 +10,7 @@
 
 use crate::camera::DragDistance;
 use crate::data::Parts;
+use crate::quiz::Quiz;
 use bevy::gltf::GltfMeshName;
 use bevy::picking::events::PointerClick;
 use bevy::picking::pointer::PointerButton;
@@ -51,6 +52,10 @@ pub struct SkinXRay(pub bool);
 #[derive(Resource, Default)]
 struct XRayMaterials(HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>);
 
+/// Seçim ve moda göre materyal/görünürlük uygulanan adım (quiz bundan önce çalışır).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ApplyView;
+
 pub struct SelectionPlugin;
 
 impl Plugin for SelectionPlugin {
@@ -61,7 +66,10 @@ impl Plugin for SelectionPlugin {
             .init_resource::<XRayMaterials>()
             .init_resource::<SkinXRay>()
             .add_systems(Startup, create_highlight)
-            .add_systems(Update, (remember_base, clear_on_escape, apply_view).chain())
+            .add_systems(
+                Update,
+                (remember_base, clear_on_escape, apply_view.in_set(ApplyView)).chain(),
+            )
             .add_observer(on_click);
     }
 }
@@ -81,6 +89,7 @@ fn on_click(
     names: Query<&GltfMeshName>,
     drag: Res<DragDistance>,
     mut selection: ResMut<Selection>,
+    mut quiz: ResMut<Quiz>,
 ) {
     // Olay ebeveynlere yayılır; ilk (tıklanan) varlıkta işleyip yayılmayı durdur.
     click.propagate(false);
@@ -88,11 +97,24 @@ fn on_click(
         return;
     }
     if let Ok(name) = names.get(click.event_target()) {
-        selection.0 = Some(name.0.clone());
+        // Quiz sırasında tıklama seçim değil cevaptır.
+        if quiz.running() {
+            quiz.clicked(&name.0);
+        } else {
+            selection.0 = Some(name.0.clone());
+        }
     }
 }
 
-fn clear_on_escape(keys: Res<ButtonInput<KeyCode>>, mut selection: ResMut<Selection>) {
+fn clear_on_escape(
+    keys: Res<ButtonInput<KeyCode>>,
+    quiz: Res<Quiz>,
+    mut selection: ResMut<Selection>,
+) {
+    // Quiz'de işaret sorunun kendisi: Esc silmesin.
+    if quiz.running() {
+        return;
+    }
     if keys.just_pressed(KeyCode::Escape) && selection.0.is_some() {
         selection.0 = None;
     }
