@@ -3,6 +3,7 @@
 //! Tek JSON metni. Masaüstünde kullanıcının veri klasöründeki `rustanatomy/save.json`, web önizlemesinde tarayıcının
 //! yerel deposu. Hesap ve ağ yok. Android'de henüz saklanmaz (klasör paketleme turunda bağlanacak).
 
+use crate::camera::OrbitCamera;
 use crate::data::LoadProblems;
 use crate::hair::{Hair, HairView};
 use crate::layers::Layers;
@@ -35,6 +36,7 @@ struct Save {
     /// Beden -> açık sistemler (dosya adlarıyla).
     layers: BTreeMap<String, Vec<String>>,
     transparent_skin: bool,
+    free_movement: bool,
     hair: bool,
     pubic_hair: bool,
     /// Yapı -> [doğru, yanlış, üst üste doğru].
@@ -51,6 +53,7 @@ impl Default for Save {
             body: Body::default().code().into(),
             layers: BTreeMap::new(),
             transparent_skin: false,
+            free_movement: true,
             hair: hair.is_on(Hair::Head),
             pubic_hair: hair.is_on(Hair::Pubic),
             progress: BTreeMap::new(),
@@ -141,6 +144,7 @@ pub struct StorePlugin;
 impl Plugin for StorePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, restore)
+            .add_systems(PostStartup, restore_camera)
             .add_systems(Last, save_changes);
     }
 }
@@ -192,10 +196,18 @@ fn restore(mut commands: Commands, mut state: State, mut problems: ResMut<LoadPr
     });
 }
 
+/// Kamera `Startup`ta doğar, ondan sonra.
+fn restore_camera(store: Res<Store>, mut cams: Query<&mut OrbitCamera>) {
+    for mut cam in &mut cams {
+        cam.free = store.saved.free_movement;
+    }
+}
+
 /// Değişen durumu hemen yazar: uygulama her an kapatılabilir (telefonda haber de verilmez).
 fn save_changes(
     state: State,
     quiz: Res<Quiz>,
+    cams: Query<&OrbitCamera>,
     assets: Res<AssetServer>,
     mut store: ResMut<Store>,
     mut problems: ResMut<LoadProblems>,
@@ -212,6 +224,9 @@ fn save_changes(
         now.set_layers(&state.layers);
     }
     now.transparent_skin = state.skin.0;
+    if let Ok(cam) = cams.single() {
+        now.free_movement = cam.free;
+    }
     now.hair = state.hair.is_on(Hair::Head);
     now.pubic_hair = state.hair.is_on(Hair::Pubic);
     if state.study.is_changed() {

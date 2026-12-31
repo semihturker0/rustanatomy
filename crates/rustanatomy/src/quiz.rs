@@ -13,7 +13,7 @@ use crate::picking::{ApplyView, Selection, ViewMode};
 use crate::store::Study;
 use crate::text;
 use anatomy_core::quiz::{options_lang, Item, Kind, Round, Score};
-use anatomy_core::{Lang, System};
+use anatomy_core::{Body, Lang, System};
 use bevy::gltf::GltfMeshName;
 use bevy::mesh::VertexAttributeValues;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
@@ -39,6 +39,8 @@ const BAD: egui::Color32 = egui::Color32::from_rgb(235, 110, 100);
 
 enum Command {
     Start(Kind),
+    /// Gösterilen bedende zorlanılan yapılardan tur; kapalıysa sistemleri tur boyunca açılır.
+    Practice,
     Answer(String),
     Next,
     Skip,
@@ -60,7 +62,8 @@ enum Outcome {
 /// Tur başlamadan önceki görünüm; tur bitince geri konur.
 struct SavedView {
     mode: ViewMode,
-    skin_layer: bool,
+    /// Bedende açık olan sistemler.
+    open: Vec<System>,
 }
 
 #[derive(Resource, Default)]
@@ -118,6 +121,24 @@ fn extent(p: &crate::data::PartInfo) -> f32 {
     (Vec3::from(p.max) - Vec3::from(p.min)).max_element()
 }
 
+/// Gösterilen bedende zorlanılan yapılar: kimlik ve sistem. Yayından kalkmış yapı sayılmaz.
+fn struggling<'a>(
+    study: &'a Study,
+    parts: &'a Parts,
+    body: Body,
+) -> impl Iterator<Item = (&'a str, System)> {
+    study
+        .0
+         .0
+        .iter()
+        .filter(|(_, r)| r.struggling())
+        .filter_map(move |(id, _)| {
+            let p = parts.get(id).filter(|p| p.body() == body)?;
+            let system = System::from_stem(&p.system)?;
+            (system != System::Integumentary).then_some((id.as_str(), system))
+        })
+}
+
 /// Gösterilen bedenin açık sistemlerindeki yapılar.
 fn pool(kind: Kind, parts: &Parts, terms: &Terms, layers: &Layers) -> Vec<Item> {
     let mut items: Vec<Item> = parts
@@ -160,19 +181,32 @@ fn run_command(
     }
     let quiz = &mut *quiz;
     match quiz.command.take() {
-        Some(Command::Start(kind)) => {
-            let items = pool(kind, &parts, &terms, &layers);
+        Some(c @ (Command::Start(_) | Command::Practice)) => {
+            let body = layers.body();
+            let open: Vec<System> = layers.open_in(body).collect();
             // Tohum: düğmeye basılan an (nanosaniye).
-            let Some(round) = Round::new(kind, items, time.elapsed().as_nanos() as u64) else {
+            let seed = time.elapsed().as_nanos() as u64;
+            let round = if let Command::Start(kind) = c {
+                Round::new(kind, pool(kind, &parts, &terms, &layers), seed)
+            } else {
+                let (targets, systems): (HashSet<String>, HashSet<System>) =
+                    struggling(&study, &parts, body)
+                        .map(|(id, s)| (id.to_owned(), s))
+                        .unzip();
+                for s in systems {
+                    layers.set(s, true);
+                }
+                let items = pool(Kind::Name, &parts, &terms, &layers);
+                Round::practice(Kind::Name, items, &targets, seed)
+            };
+            let Some(round) = round else {
+                layers.restore(body, &open);
                 quiz.outcome = Some(Outcome::TooFew);
                 return;
             };
             quiz.round = Some(round);
             quiz.outcome = None;
-            quiz.saved = Some(SavedView {
-                mode: *mode,
-                skin_layer: layers.is_visible(System::Integumentary),
-            });
+            quiz.saved = Some(SavedView { mode: *mode, open });
             layers.set(System::Integumentary, false);
             selection.0 = None;
             *mode = ViewMode::Normal;
@@ -251,7 +285,8 @@ fn finish(quiz: &mut Quiz, layers: &mut Layers, selection: &mut Selection, mode:
     }
     if let Some(saved) = quiz.saved.take() {
         *mode = saved.mode;
-        layers.set(System::Integumentary, saved.skin_layer);
+        let body = layers.body(); // tur sırasında beden değiştirilemez
+        layers.restore(body, &saved.open);
     }
     selection.0 = None;
 }
@@ -261,6 +296,7 @@ fn finish(quiz: &mut Quiz, layers: &mut Layers, selection: &mut Selection, mode:
 fn next_question(
     mut quiz: ResMut<Quiz>,
     parts: Res<Parts>,
+    assets: Res<AssetServer>,
     mut layers: ResMut<Layers>,
     mut selection: ResMut<Selection>,
     mut mode: ResMut<ViewMode>,
@@ -269,6 +305,10 @@ fn next_question(
     meshes: Res<Assets<Mesh>>,
     mut ray_cast: MeshRayCast,
 ) {
+    // Çalışma turu kapalı sistemleri açar: yüklenmeden soru işaretlenemez.
+    if layers.loading(&assets) {
+        return;
+    }
     if quiz.settle > 0 {
         quiz.settle -= 1;
         return;
@@ -435,7 +475,14 @@ pub fn menu_ui(
 }
 
 /// Bütün turlardan biriken ilerleme; tur dışında, quiz başlığının altında.
-pub fn progress_ui(ui: &mut egui::Ui, quiz: &mut Quiz, study: &mut ResMut<Study>, lang: Lang) {
+pub fn progress_ui(
+    ui: &mut egui::Ui,
+    quiz: &mut Quiz,
+    study: &mut ResMut<Study>,
+    parts: &Parts,
+    body: Body,
+    lang: Lang,
+) {
     let c = study.0.counts();
     if c.asked == 0 {
         return;
@@ -452,6 +499,17 @@ pub fn progress_ui(ui: &mut egui::Ui, quiz: &mut Quiz, study: &mut ResMut<Study>
             format!("{}: {}", text::STUDY_STRUGGLING.get(lang), c.struggling),
         );
     });
+    let weak = struggling(study, parts, body).count();
+    if weak > 0 {
+        let label = format!("{} ({weak})", text::PRACTICE.get(lang));
+        if ui
+            .button(label)
+            .on_hover_text(text::PRACTICE_HELP.get(lang))
+            .clicked()
+        {
+            quiz.command = Some(Command::Practice);
+        }
+    }
     if quiz.confirm_reset {
         ui.label(text::RESET_SURE.get(lang));
         ui.horizontal(|ui| {
@@ -594,7 +652,6 @@ pub fn round_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) {
 mod tests {
     use super::*;
     use anatomy_core::quiz::OPTIONS;
-    use anatomy_core::Body;
 
     /// Deri (kıl, kulak ve dudak dahil) açık olsa da sorulmaz.
     #[test]
@@ -623,6 +680,35 @@ mod tests {
                 .collect();
             assert_eq!(ids, ["A"]);
         }
+    }
+
+    /// Çalışma turu yalnız gösterilen bedenin zorlanılan yapılarını sayar; bilinen, silinmiş ve deri sayılmaz.
+    #[test]
+    fn practice_counts_only_weak_structures_of_this_body() {
+        let part = |fma: &str, system: &str, body: &str| crate::data::PartInfo {
+            fma: fma.into(),
+            name: Some(fma.into()),
+            system: system.into(),
+            body: body.into(),
+            parent: None,
+            files: Vec::new(),
+            min: [0.0; 3],
+            max: [0.1; 3],
+        };
+        let parts = Parts::new(vec![
+            part("A", "muscular", "male"),
+            part("B", "skeletal", "male"),
+            part("F", "skeletal", "female"),
+            part("S", "integumentary", "male"),
+        ]);
+        let mut study = Study::default();
+        for id in ["A", "B", "F", "S", "yok"] {
+            study.0.answered(id, false);
+        }
+        study.0.answered("B", true);
+        study.0.answered("B", true);
+        let weak: Vec<_> = struggling(&study, &parts, Body::Male).collect();
+        assert_eq!(weak, [("A", System::Muscular)]);
     }
 
     /// Gerçek varlıklarla her bedenin her sisteminde tur kurulur mu, örnek sorular yazdırılır:

@@ -42,7 +42,7 @@ fn keep_awake(
     pending_font: Option<Res<font::PendingFont>>,
     layers: Res<Layers>,
     assets: Res<AssetServer>,
-    cams: Query<&OrbitCamera>,
+    cams: Query<Ref<OrbitCamera>>,
     quiz: Res<Quiz>,
     selection: Res<Selection>,
     mode: Res<ViewMode>,
@@ -56,7 +56,8 @@ fn keep_awake(
     let busy = pending_data.is_some()
         || pending_font.is_some()
         || layers.loading(&assets)
-        || cams.iter().any(OrbitCamera::moving)
+        // Değişti: tuşla uçarken her kare yeni bir yer demek, kamera hedefinde görünse de sürmeli.
+        || cams.iter().any(|c| c.moving() || c.is_changed())
         || quiz.busy()
         || layers.is_changed()
         || selection.is_changed()

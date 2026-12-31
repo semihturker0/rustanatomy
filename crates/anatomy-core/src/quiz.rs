@@ -82,16 +82,24 @@ impl Rng {
     }
 }
 
-/// Adı birden çok yapıda geçenleri atar: hangisinin sorulduğu belli olmaz
-/// (ör. kadın bedende üç ayrı "sigmoid artery").
+/// Hangisinin sorulduğu belli olmayanları atar: adı birden çok yapıda geçenler (ör. kadın bedende üç ayrı
+/// "sigmoid artery") ve daha belirli adlıları varken genel kalanlar ("intervertebral disk of ninth thoracic
+/// vertebra" varken "intervertebral disk": ikisi de doğru cevap gibi görünür).
 pub fn unambiguous(items: Vec<Item>) -> Vec<Item> {
     let mut count: HashMap<String, usize> = HashMap::new();
     for i in &items {
         *count.entry(i.name.to_lowercase()).or_default() += 1;
     }
+    let generic: HashSet<String> = count
+        .keys()
+        .flat_map(|n| n.match_indices(" of ").map(|(at, _)| n[..at].to_owned()))
+        .collect();
     items
         .into_iter()
-        .filter(|i| count[&i.name.to_lowercase()] == 1)
+        .filter(|i| {
+            let name = i.name.to_lowercase();
+            count[&name] == 1 && !generic.contains(&name)
+        })
         .collect()
 }
 
@@ -234,14 +242,38 @@ pub struct Round {
 impl Round {
     /// Havuz seçenek üretmeye yetmiyorsa `None`.
     pub fn new(kind: Kind, items: Vec<Item>, seed: u64) -> Option<Round> {
+        Self::build(kind, items, None, seed)
+    }
+
+    /// Yalnız `targets`ın sorulduğu tur ("yanlışlarımı çalış"); çeldiriciler bütün `items`tan gelir.
+    pub fn practice(
+        kind: Kind,
+        items: Vec<Item>,
+        targets: &HashSet<String>,
+        seed: u64,
+    ) -> Option<Round> {
+        Self::build(kind, items, Some(targets), seed)
+    }
+
+    fn build(
+        kind: Kind,
+        items: Vec<Item>,
+        targets: Option<&HashSet<String>>,
+        seed: u64,
+    ) -> Option<Round> {
         let items = unambiguous(items);
         let mut rng = Rng::new(seed);
         let mut queue: Vec<usize> = (0..items.len()).collect();
         rng.shuffle(&mut queue);
+        if let Some(t) = targets {
+            queue.retain(|i| t.contains(&items[*i].id));
+        }
         // Aynı yapının sağı ve solu aynı turda sorulmaz.
         let mut bases = HashSet::new();
         queue.retain(|i| bases.insert(split_side(&items[*i].name).1));
-        if queue.len() < OPTIONS {
+        // Çalışma turunda tek zorlanılan yapı da sorulur.
+        let enough = if targets.is_some() { 1 } else { OPTIONS };
+        if queue.len() < enough || items.len() < OPTIONS {
             return None;
         }
         Some(Round {
@@ -467,6 +499,38 @@ mod tests {
         ]);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].id, "c");
+    }
+
+    #[test]
+    fn generic_name_is_dropped_when_specific_ones_exist() {
+        let v = unambiguous(vec![
+            item("g", "intervertebral disk", System::Skeletal, 0.0),
+            item("a", "Intervertebral disk of axis", System::Skeletal, 1.0),
+            item("b", "axis", System::Skeletal, 2.0),
+            item("c", "aorta", System::Cardiovascular, 3.0),
+            item("d", "arch of aorta", System::Cardiovascular, 4.0),
+        ]);
+        let ids: Vec<&str> = v.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn practice_round_asks_only_the_targets() {
+        let targets = HashSet::from(["L2".to_owned(), "R5".to_owned(), "yok".to_owned()]);
+        let mut r = Round::practice(Kind::Name, pool(), &targets, 4).unwrap();
+        assert_eq!(r.length(), 2);
+        let mut asked = HashSet::new();
+        while !r.finished() {
+            r.ask();
+            if let Some(q) = r.question().cloned() {
+                assert_eq!(q.options.len(), OPTIONS);
+                r.answer(&q.target);
+                asked.insert(q.target);
+                r.advance();
+            }
+        }
+        assert_eq!(asked, HashSet::from(["L2".to_owned(), "R5".to_owned()]));
+        assert!(Round::practice(Kind::Name, pool(), &HashSet::new(), 4).is_none());
     }
 
     #[test]

@@ -86,6 +86,12 @@ texts! {
     STUDY_KNOWN: "Known", "Bilinen";
     STUDY_KNOWN_HELP: "Answered correctly at least twice in a row.", "En az iki kez üst üste doğru bilinen.";
     STUDY_STRUGGLING: "Struggling", "Zorlanılan";
+    PRACTICE: "Practise my mistakes", "Yanlışlarımı çalış";
+    PRACTICE_HELP: "Asks only what you struggle with; two right answers in a row remove a structure from the list.",
+        "Yalnız zorlandıklarını sorar; üst üste iki doğru yapıyı listeden çıkarır.";
+    FREE_MOVE: "Free movement", "Serbest dolaşma";
+    FREE_HELP: "Left drag: turn around the point you hold · Right drag: pan · Wheel: move towards the cursor, also into the body · W A S D, Q E: fly (Shift: faster) · \"Whole body\": back",
+        "Sol sürükle: tuttuğun noktanın çevresinde dön · Sağ sürükle: kaydır · Tekerlek: imlece doğru ilerle, bedenin içine de girer · W A S D, Q E: uç (Shift: hızlı) · \"Tüm beden\": başa dön";
     RESET: "Delete progress", "İlerlemeyi sil";
     RESET_SURE: "Delete all quiz progress? This cannot be undone.", "Bütün quiz ilerlemesi silinsin mi? Geri alınamaz.";
     RESET_YES: "Delete", "Sil";

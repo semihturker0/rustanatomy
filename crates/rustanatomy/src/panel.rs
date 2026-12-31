@@ -62,6 +62,7 @@ struct Actions {
     /// Seç + sistemini aç + odakla (arama sonucu, "Odakla" ve quiz özeti).
     go_to: Option<String>,
     look_from: Option<f32>,
+    free: Option<bool>,
     reset_view: bool,
 }
 
@@ -95,6 +96,7 @@ fn side_panel(
     mut cams: Query<&mut OrbitCamera>,
 ) -> Result {
     let mut act = Actions::default();
+    let free = cams.single().is_ok_and(|c| c.free);
 
     // Köşeye sabit, katlanabilir pencere: telefonda modeli kapatmasın diye katlanabilir.
     egui::Window::new("rustanatomy")
@@ -119,7 +121,7 @@ fn side_panel(
                     for problem in &atlas.problems.0 {
                         ui.colored_label(WARNING, problem.get(lang));
                     }
-                    view_ui(ui, lang, &mut act);
+                    view_ui(ui, free, lang, &mut act);
                     ui.separator();
 
                     // Quiz sürerken panelin geri kalanı gizli: arama ve seçim bilgisi cevabı söyler.
@@ -139,12 +141,13 @@ fn side_panel(
                         if let Some(id) = quiz::menu_ui(ui, &mut quiz, &atlas.terms, lang, ready) {
                             act.go_to = Some(id);
                         }
-                        quiz::progress_ui(ui, &mut quiz, &mut study, lang);
+                        let body = scene.layers.body();
+                        quiz::progress_ui(ui, &mut quiz, &mut study, &atlas.parts, body, lang);
                         ui.separator();
                         selection_ui(ui, &atlas, &mut scene, lang, &mut act);
                     }
                     ui.separator();
-                    footer(ui, scene.layers.body(), lang);
+                    footer(ui, scene.layers.body(), free, lang);
                 });
         });
 
@@ -155,7 +158,7 @@ fn side_panel(
 }
 
 /// Hazır bakış açıları. Sağ/sol bedenin kendi sağı ve solu (sağ taraf -X'te, bkz. docs/mimari.md).
-fn view_ui(ui: &mut egui::Ui, lang: Lang, act: &mut Actions) {
+fn view_ui(ui: &mut egui::Ui, free: bool, lang: Lang, act: &mut Actions) {
     ui.horizontal_wrapped(|ui| {
         ui.label(text::VIEW.get(lang));
         for (label, yaw) in [
@@ -172,6 +175,10 @@ fn view_ui(ui: &mut egui::Ui, lang: Lang, act: &mut Actions) {
             act.reset_view = true;
         }
     });
+    let mut on = free;
+    if ui.checkbox(&mut on, text::FREE_MOVE.get(lang)).changed() {
+        act.free = Some(on);
+    }
 }
 
 /// Beden: BodyParts3D erkek ya da HRA kadın (ayrı kaynak, birlikte gösterilmez).
@@ -374,8 +381,13 @@ fn selection_ui(
 }
 
 /// Panelin altı: kamera yardımı ve kaynak atfı.
-fn footer(ui: &mut egui::Ui, body: Body, lang: Lang) {
-    ui.small(text::CAMERA_HELP.get(lang));
+fn footer(ui: &mut egui::Ui, body: Body, free: bool, lang: Lang) {
+    let help = if free {
+        text::FREE_HELP
+    } else {
+        text::CAMERA_HELP
+    };
+    ui.small(help.get(lang));
     match body {
         Body::Female => {
             // Metinler docs/lisans-atif.md ile aynı tutulur (CC BY 4.0 ve NLM şartları).
@@ -410,6 +422,9 @@ fn apply(act: Actions, atlas: &Atlas, scene: &mut Scene, cam: &mut Mut<OrbitCame
     }
     if let Some(yaw) = act.look_from {
         cam.look_from(yaw, 0.0);
+    }
+    if let Some(free) = act.free {
+        cam.free = free;
     }
     if act.reset_view {
         cam.go_home();
