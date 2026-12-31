@@ -58,15 +58,34 @@ impl Layers {
         self.body
     }
 
+    /// Bedende açık olan sistemler.
+    pub fn open_in(&self, b: Body) -> impl Iterator<Item = System> + '_ {
+        System::ALL
+            .into_iter()
+            .filter(move |s| self.visible.get(&(b, *s)).copied().unwrap_or(false))
+    }
+
+    /// Bedenin açık sistemleri tam olarak bunlar olsun (kayıttan geri yükleme).
+    pub fn restore(&mut self, b: Body, open: &[System]) {
+        for s in System::ALL {
+            self.visible.insert((b, s), open.contains(&s));
+        }
+    }
+
+    /// Gösterilen bedende hiçbir sistem açık değilse iskeleti aç.
+    pub fn never_empty(&mut self) {
+        if self.open_in(self.body).next().is_none() {
+            self.set(System::Skeletal, true);
+        }
+    }
+
     /// Beden değiştir: öteki bedenin katmanları gizlenir, bu bedeninkiler kaldığı gibi açılır.
     pub fn set_body(&mut self, b: Body) {
         if b == self.body {
             return;
         }
         self.body = b;
-        if !System::ALL.iter().any(|s| self.is_visible(*s)) {
-            self.set(System::Skeletal, true);
-        }
+        self.never_empty();
     }
 
     /// Gösterilen bedende sistemin durumu.
@@ -80,6 +99,15 @@ impl Layers {
             Some((_, h)) if assets.load_state(h).is_failed() => LayerState::Failed,
             Some(_) => LayerState::Loading,
         }
+    }
+}
+
+impl Layers {
+    /// Gösterilen bedende yüklenmesi süren sistem var mı?
+    pub fn loading(&self, assets: &AssetServer) -> bool {
+        System::ALL
+            .into_iter()
+            .any(|s| self.state(s, assets) == LayerState::Loading)
     }
 }
 

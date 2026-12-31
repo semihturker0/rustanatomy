@@ -1,0 +1,182 @@
+//! Arayüz metinleri, tek yerde. İki dilde yazılır; Japonca arayüzde İngilizcesi görünür (yapı adları
+//! `terms.json`dan gelir, burada değildir).
+
+use crate::hair::Hair;
+use anatomy_core::{Body, Lang, System};
+
+pub struct Text {
+    en: &'static str,
+    tr: &'static str,
+}
+
+impl Text {
+    pub fn get(&self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::Tr => self.tr,
+            Lang::En | Lang::Ja => self.en,
+        }
+    }
+}
+
+macro_rules! texts {
+    ($($name:ident: $en:literal, $tr:literal;)*) => {
+        $(pub const $name: Text = Text { en: $en, tr: $tr };)*
+        #[cfg(test)]
+        const ALL: &[(&str, Text)] = &[$((stringify!($name), $name)),*];
+    };
+}
+
+texts! {
+    BODY: "Body:", "Beden:";
+    MALE: "Male", "Erkek";
+    FEMALE: "Female", "Kadın";
+    TRANSPARENT_SKIN: "Transparent skin", "Deri saydam";
+    HAIR: "Hair", "Kıllar";
+    PUBIC_HAIR: "Pubic hair", "Genital kıl";
+    SEARCH_HINT: "Search: femur, heart…", "Ara: femur, kalça, heart…";
+    NO_RESULTS: "No results.", "Sonuç yok.";
+    SYSTEMS: "Systems", "Sistemler";
+    LOADING: "loading…", "yükleniyor…";
+    LOAD_FAILED: "could not be loaded", "yüklenemedi";
+    PARTS_FAILED: "The structure list could not be loaded; search and quiz will not work.",
+        "Yapı listesi yüklenemedi; arama ve quiz çalışmaz.";
+    TERMS_FAILED: "The names could not be loaded; structures are shown by their codes.",
+        "Yapı adları yüklenemedi; yapılar koduyla görünür.";
+    PICK_SOMETHING: "Click a structure or search.", "Bir yapıya tıkla ya da ara.";
+    NO_TRANSLATION: "(no translation in this language, shown in English)",
+        "(bu dilde çeviri yok, İngilizce gösteriliyor)";
+    FROM_MALE: "approximate: adapted from the male model", "yaklaşık: erkek modelden uyarlandı";
+    FROM_DONOR: "approximate: adapted from another woman's scan",
+        "yaklaşık: başka bir kadının taramasından uyarlandı";
+    FROM_CT: "source: segmented from this woman's CT", "kaynak: bu kadının BT'sinden çıkarıldı";
+    FROM_CRYO: "source: this woman's color cryosections", "kaynak: bu kadının renkli kesitlerinden";
+    SYSTEM: "system:", "sistem:";
+    PARENT: "part of:", "üst yapı:";
+    FOCUS: "Focus", "Odakla";
+    HIDE: "Hide", "Gizle";
+    DESELECT: "Deselect (Esc)", "Seçimi kaldır (Esc)";
+    SHOW_HIDDEN: "Show hidden", "Gizlenenleri göster";
+    OTHERS: "Others:", "Diğerleri:";
+    OTHERS_NORMAL: "Normal", "Normal";
+    OTHERS_HIDDEN: "Hidden", "Gizli";
+    OTHERS_XRAY: "X-ray", "X-ray";
+    VIEW: "View:", "Bakış:";
+    VIEW_FRONT: "Front", "Ön";
+    VIEW_BACK: "Back", "Arka";
+    VIEW_RIGHT: "Right", "Sağ";
+    VIEW_LEFT: "Left", "Sol";
+    VIEW_RESET: "Whole body", "Tüm beden";
+    CAMERA_HELP: "Left drag: rotate · Right drag: pan · Wheel / two fingers: zoom",
+        "Sol sürükle: döndür · Sağ sürükle: kaydır · Tekerlek / iki parmak: yakınlaştır";
+    DATA_MALE: "BodyParts3D © DBCLS, CC BY 4.0 (modified)", "BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)";
+    DATA_FEMALE: "Data (CC BY 4.0, all modified):", "Veriler (CC BY 4.0, hepsi değiştirildi):";
+    DATA_BP3D: "• BodyParts3D, © The Database Center for Life Science (parts adapted from the male)",
+        "• BodyParts3D, © The Database Center for Life Science (erkekten uyarlanan parçalar)";
+    DATA_NLM: "NLM has not endorsed this application; the models may not reflect the most current data available from NLM.",
+        "NLM bu uygulamayı onaylamamıştır; modeller NLM'nin en güncel verisini yansıtmayabilir.";
+
+    QUIZ_TOO_FEW: "Not enough structures in the open systems. Turn one on under \"Systems\".",
+        "Açık sistemlerde yeterli yapı yok. \"Sistemler\"den bir sistem aç.";
+    QUIZ_DONE: "Quiz finished", "Quiz bitti";
+    QUIZ_NONE_ANSWERED: "No questions answered.", "Cevaplanan soru yok.";
+    QUIZ_MISSED: "Missed (click to view):", "Yanlış bilinenler (görmek için tıkla):";
+    QUIZ_LEARNED: "Green: you got it right the second time.", "Yeşil: tekrarında doğru bildin.";
+    REPEAT: "Once more: you missed this one", "Bir kez daha: bunu kaçırmıştın";
+    STUDY_ASKED: "Structures practised", "Çalışılan yapı";
+    STUDY_KNOWN: "Known", "Bilinen";
+    STUDY_KNOWN_HELP: "Answered correctly at least twice in a row.", "En az iki kez üst üste doğru bilinen.";
+    STUDY_STRUGGLING: "Struggling", "Zorlanılan";
+    RESET: "Delete progress", "İlerlemeyi sil";
+    RESET_SURE: "Delete all quiz progress? This cannot be undone.", "Bütün quiz ilerlemesi silinsin mi? Geri alınamaz.";
+    RESET_YES: "Delete", "Sil";
+    RESET_NO: "Cancel", "Vazgeç";
+    SAVE_BROKEN: "The saved progress could not be read; starting fresh. The old file was kept.",
+        "Kayıtlı ilerleme okunamadı, baştan başlandı. Eski dosya saklandı.";
+    SAVE_NEWER: "The saved progress belongs to a newer version; nothing will be saved now.",
+        "Kayıtlı ilerleme daha yeni bir sürüme ait; bu oturumda kayıt yapılmaz.";
+    SAVE_FAILED: "Progress cannot be saved on this device.", "İlerleme bu cihaza kaydedilemiyor.";
+    QUIZ_CLOSE: "Close summary", "Özeti kapat";
+    QUIZ_SOURCE: "Questions come from the open systems.", "Sorular açık sistemlerden gelir.";
+    QUIZ_FIND: "Find the named structure", "Adı verilen yapıyı bul";
+    QUIZ_NAME: "Name the marked structure", "İşaretli yapının adını seç";
+    CORRECT: "Correct", "Doğru";
+    WRONG: "Wrong", "Yanlış";
+    SKIPPED: "Skipped", "Geçilen";
+    QUESTION: "Question", "Soru";
+    PREPARING: "Preparing…", "Soru hazırlanıyor…";
+    FIND_PROMPT: "Find and click:", "Modelde bul ve tıkla:";
+    NAME_PROMPT: "What is the marked structure?", "İşaretli yapının adı ne?";
+    IS_CORRECT: "Correct!", "Doğru!";
+    IS_WRONG: "Wrong.", "Yanlış.";
+    YOU_CLICKED: "You clicked:", "Tıkladığın:";
+    NOW_MARKED: "The right structure is now marked.", "Doğru yapı modelde işaretlendi.";
+    SEE_RESULT: "See result", "Sonucu gör";
+    NEXT: "Next", "Sonraki";
+    SKIP: "Skip", "Geç";
+    FINISH: "Finish", "Bitir";
+
+    SKELETAL: "Skeletal", "İskelet";
+    MUSCULAR: "Muscular", "Kas";
+    NERVOUS: "Nervous", "Sinir";
+    CARDIOVASCULAR: "Cardiovascular", "Dolaşım";
+    RESPIRATORY: "Respiratory", "Solunum";
+    DIGESTIVE: "Digestive", "Sindirim";
+    URINARY: "Urinary", "Üriner";
+    REPRODUCTIVE: "Reproductive", "Üreme";
+    SENSORY: "Sensory (eye)", "Duyu (göz)";
+    ENDOCRINE: "Endocrine", "Endokrin";
+    INTEGUMENTARY: "Integumentary", "Deri";
+    OTHER: "Other", "Diğer";
+}
+
+pub fn system(s: System, lang: Lang) -> &'static str {
+    match s {
+        System::Skeletal => SKELETAL,
+        System::Muscular => MUSCULAR,
+        System::Nervous => NERVOUS,
+        System::Cardiovascular => CARDIOVASCULAR,
+        System::Respiratory => RESPIRATORY,
+        System::Digestive => DIGESTIVE,
+        System::Urinary => URINARY,
+        System::Reproductive => REPRODUCTIVE,
+        System::Sensory => SENSORY,
+        System::Endocrine => ENDOCRINE,
+        System::Integumentary => INTEGUMENTARY,
+        System::Other => OTHER,
+    }
+    .get(lang)
+}
+
+pub fn hair(h: Hair, lang: Lang) -> &'static str {
+    match h {
+        Hair::Head => HAIR,
+        Hair::Pubic => PUBIC_HAIR,
+    }
+    .get(lang)
+}
+
+pub fn body(b: Body, lang: Lang) -> &'static str {
+    match b {
+        Body::Male => MALE,
+        Body::Female => FEMALE,
+    }
+    .get(lang)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// İngilizce arayüzde Türkçe yazı kalmıştı: Türkçeye özgü harf İngilizce metinde geçemez.
+    #[test]
+    fn english_texts_are_english() {
+        for (name, t) in ALL {
+            assert!(!t.en.is_empty() && !t.tr.is_empty(), "{name} boş");
+            assert!(
+                !t.en.contains(|c| "çğıöşüÇĞİÖŞÜ".contains(c)),
+                "{name}: {}",
+                t.en
+            );
+        }
+    }
+}

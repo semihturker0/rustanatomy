@@ -17,4 +17,4 @@ if [[ -n "${LAVAPIPE_DIR:-}" ]]; then
 fi
 
 cargo build -q --manifest-path "$ROOT/Cargo.toml" -p rustanatomy
-"$ROOT/target/debug/rustanatomy" --snapshot "$OUT" "$@"
+"${CARGO_TARGET_DIR:-$ROOT/target}/debug/rustanatomy" --snapshot "$OUT" "$@"

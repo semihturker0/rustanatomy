@@ -4810,6 +4810,7 @@ dependencies = [
  "bevy_egui",
  "serde",
  "serde_json",
+ "web-sys",
 ]
 
 [[package]]

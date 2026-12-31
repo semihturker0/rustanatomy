@@ -3,7 +3,7 @@
 //! İki kip (docs/yol-haritasi.md, Faz 4): "adı ver, parçayı bul" ve "göster, adını bul".
 
 use crate::{FmaId, Lang, System, TermTable};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Bir turdaki soru sayısı (havuz küçükse daha az).
 pub const ROUND_LENGTH: usize = 10;
@@ -11,6 +11,10 @@ pub const ROUND_LENGTH: usize = 10;
 pub const OPTIONS: usize = 4;
 /// Çeldiriciler, hedefe en yakın bu kadar adayın içinden rastgele seçilir: hep aynı üçü gelmesin.
 const NEAREST: usize = 8;
+/// Yanlış bilinen yapı, araya bu kadar başka soru girince yeniden sorulur (tur sonunda beklenmez).
+const REPEAT_AFTER: usize = 3;
+/// Bir yapı turda en çok bu kadar kez yeniden sorulur: bilinmeyen yapı turu uzatıp durmasın.
+const MAX_REPEATS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -187,12 +191,25 @@ pub struct Question {
     pub options: Vec<String>,
     /// Verilen cevap; `None` = bekleniyor.
     pub given: Option<String>,
+    /// Bu turda yanlış bilinmiş yapının tekrarı: skoru değiştirmez.
+    pub repeat: bool,
+}
+
+/// Yeniden sorulmayı bekleyen yapı.
+#[derive(Debug, Clone)]
+struct Repeat {
+    item: usize,
+    /// Gösterilen soru sayısı buna ulaşınca sorulur.
+    due: usize,
+    /// Kaçıncı tekrar olacak (1'den).
+    count: usize,
 }
 
 /// Bir quiz turu.
 ///
 /// Akış: `candidate` sıradaki adayı gösterir; çağıran ya `ask` ile sorar ya `reject` ile atlar
 /// (ör. modelde görünmüyorsa). Sonra `answer` + `advance` ya da `skip`.
+/// Yanlış bilinen yapı birkaç soru sonra yeniden aday olur; skor yalnız ilk cevaba bakar.
 #[derive(Debug, Clone)]
 pub struct Round {
     kind: Kind,
@@ -205,6 +222,13 @@ pub struct Round {
     score: Score,
     /// Yanlış cevaplanan yapılar, sırayla.
     missed: Vec<String>,
+    /// Yanlış bilinip tekrarında doğru bilinenler.
+    learned: Vec<String>,
+    repeats: VecDeque<Repeat>,
+    /// Ekrandaki sorunun yapısı ve kaçıncı tekrarı olduğu (0: ilk soruluş).
+    current: (usize, usize),
+    /// Şimdiye kadar gösterilen soru, tekrarlar dahil.
+    shown: usize,
 }
 
 impl Round {
@@ -229,6 +253,10 @@ impl Round {
             question: None,
             score: Score::default(),
             missed: Vec::new(),
+            learned: Vec::new(),
+            repeats: VecDeque::new(),
+            current: (0, 0),
+            shown: 0,
         })
     }
 
@@ -248,13 +276,35 @@ impl Round {
         &self.missed
     }
 
+    /// Yanlış bilinip aynı turda sonradan doğru bilinenler.
+    pub fn learned(&self) -> &[String] {
+        &self.learned
+    }
+
     pub fn question(&self) -> Option<&Question> {
         self.question.as_ref()
     }
 
-    /// Tur bitti mi: soru sayısı doldu ya da aday kalmadı.
+    /// Yeni soru kalmadı: soru sayısı doldu ya da aday bitti.
+    fn no_new(&self) -> bool {
+        self.score.asked() >= self.length || self.queue.is_empty()
+    }
+
+    /// Tur bitti mi: ne yeni soru ne de bekleyen tekrar kaldı.
     pub fn finished(&self) -> bool {
-        self.question.is_none() && (self.score.asked() >= self.length || self.queue.is_empty())
+        self.question.is_none() && self.no_new() && self.repeats.is_empty()
+    }
+
+    /// Ekrandaki cevaplanmış sorudan sonra tur bitiyor mu ("Sonraki" yerine "Sonucu gör")?
+    pub fn is_last(&self) -> bool {
+        self.no_new() && self.repeats.is_empty()
+    }
+
+    /// Sıradaki soru bir tekrar mı? Vakti gelen tekrar yeni sorudan önce gelir; yeni soru kalmadıysa beklenmez.
+    fn repeat_is_next(&self) -> bool {
+        self.repeats
+            .front()
+            .is_some_and(|r| self.no_new() || self.shown >= r.due)
     }
 
     /// Sorulmayı bekleyen aday; soru ekrandayken ya da tur bitince `None`.
@@ -262,21 +312,31 @@ impl Round {
         if self.question.is_some() || self.finished() {
             return None;
         }
-        self.queue.last().map(|i| &self.items[*i])
+        let next = if self.repeat_is_next() {
+            self.repeats.front().map(|r| r.item)
+        } else {
+            self.queue.last().copied()
+        };
+        next.map(|i| &self.items[i])
+    }
+
+    /// Sıradaki adayı kuyruktan al: yapı ve kaçıncı tekrarı olduğu.
+    fn take_candidate(&mut self) -> Option<(usize, usize)> {
+        self.candidate()?;
+        if self.repeat_is_next() {
+            self.repeats.pop_front().map(|r| (r.item, r.count))
+        } else {
+            self.queue.pop().map(|i| (i, 0))
+        }
     }
 
     pub fn reject(&mut self) {
-        if self.candidate().is_some() {
-            self.queue.pop();
-        }
+        self.take_candidate();
     }
 
     /// Sıradaki adayı sor. `Name` kipinde çeldirici bulunamazsa aday atlanır.
     pub fn ask(&mut self) {
-        if self.candidate().is_none() {
-            return;
-        }
-        let Some(target) = self.queue.pop() else {
+        let Some((target, count)) = self.take_candidate() else {
             return;
         };
         let mut options = Vec::new();
@@ -292,7 +352,10 @@ impl Round {
             target: self.items[target].id.clone(),
             options,
             given: None,
+            repeat: count > 0,
         });
+        self.current = (target, count);
+        self.shown += 1;
     }
 
     /// Cevap ver. Soru yoksa ya da zaten cevaplandıysa `None`, değilse doğru mu.
@@ -300,20 +363,33 @@ impl Round {
         let q = self.question.as_mut().filter(|q| q.given.is_none())?;
         q.given = Some(id.to_owned());
         let correct = q.target == id;
-        if correct {
-            self.score.correct += 1;
-        } else {
-            self.score.wrong += 1;
-            self.missed.push(q.target.clone());
+        match (q.repeat, correct) {
+            (false, true) => self.score.correct += 1,
+            (false, false) => {
+                self.score.wrong += 1;
+                self.missed.push(q.target.clone());
+            }
+            (true, true) => self.learned.push(q.target.clone()),
+            (true, false) => {}
+        }
+        let (item, count) = self.current;
+        if !correct && count < MAX_REPEATS {
+            self.repeats.push_back(Repeat {
+                item,
+                due: self.shown + REPEAT_AFTER,
+                count: count + 1,
+            });
         }
         Some(correct)
     }
 
     /// Cevaplanmamış soruyu geç.
     pub fn skip(&mut self) {
-        if self.question.as_ref().is_some_and(|q| q.given.is_none()) {
-            self.score.skipped += 1;
-            self.question = None;
+        if let Some(q) = self.question.take_if(|q| q.given.is_none()) {
+            // Geçilen tekrar yeniden sorulmaz, skora da yazılmaz.
+            if !q.repeat {
+                self.score.skipped += 1;
+            }
         }
     }
 
@@ -505,7 +581,12 @@ mod tests {
         for k in 0..ROUND_LENGTH {
             assert!(!r.finished());
             r.ask();
-            let q = r.question().unwrap().clone();
+            let mut q = r.question().unwrap().clone();
+            if q.repeat {
+                r.skip(); // tekrarlar ayrı sınanıyor
+                r.ask();
+                q = r.question().unwrap().clone();
+            }
             assert_eq!(q.options.len(), OPTIONS);
             assert_eq!(q.options.iter().filter(|o| **o == q.target).count(), 1);
             assert_eq!(q.options.iter().collect::<HashSet<_>>().len(), OPTIONS);
@@ -552,8 +633,60 @@ mod tests {
         assert!(r.question().is_some());
         r.answer("başka");
         assert!(!r.finished()); // doğru cevap hâlâ ekranda
+        assert!(!r.is_last()); // yanlış bilinen yapı bir kez daha gelecek
+        r.advance();
+        assert!(!r.finished());
+        r.ask();
+        let q = r.question().unwrap().clone();
+        assert!(q.repeat);
+        assert_eq!(r.answer(&q.target), Some(true));
+        assert!(r.is_last());
         r.advance();
         assert!(r.finished());
+    }
+
+    #[test]
+    fn missed_structure_returns_after_a_few_questions_without_changing_the_score() {
+        let mut r = Round::new(Kind::Name, pool(), 5).unwrap();
+        let mut order = Vec::new();
+        while !r.finished() {
+            r.ask();
+            let Some(q) = r.question().cloned() else {
+                continue;
+            };
+            // Yalnız ilk soru, ilk soruluşunda yanlış.
+            let wrong = q.options.iter().find(|o| **o != q.target).unwrap();
+            let first = order.is_empty();
+            r.answer(if first { wrong } else { &q.target });
+            order.push((q.target, q.repeat));
+            r.advance();
+        }
+        assert_eq!(order.len(), ROUND_LENGTH + 1);
+        let again = order.iter().position(|(_, repeat)| *repeat).unwrap();
+        assert_eq!(again, REPEAT_AFTER + 1); // araya üç başka soru girdi
+        assert_eq!(order[again].0, order[0].0);
+        assert_eq!((r.score().correct, r.score().wrong), (ROUND_LENGTH - 1, 1));
+        assert_eq!(r.missed(), r.learned());
+    }
+
+    #[test]
+    fn round_ends_even_if_everything_is_missed() {
+        let mut r = Round::new(Kind::Name, pool(), 9).unwrap();
+        let mut shown = 0;
+        while !r.finished() {
+            r.ask();
+            let Some(q) = r.question().cloned() else {
+                continue;
+            };
+            let wrong = q.options.iter().find(|o| **o != q.target).unwrap();
+            r.answer(wrong);
+            r.advance();
+            shown += 1;
+        }
+        assert_eq!(shown, ROUND_LENGTH * (1 + MAX_REPEATS));
+        assert_eq!(r.score().wrong, ROUND_LENGTH);
+        assert_eq!(r.missed().len(), ROUND_LENGTH);
+        assert!(r.learned().is_empty());
     }
 
     #[test]

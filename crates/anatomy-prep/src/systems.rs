@@ -93,12 +93,15 @@ pub const SYSTEM_ROOTS: &[Root] = &[
     r(PartOf, "FMA54449", "right eye", Sensory),
     r(PartOf, "FMA54450", "left eye", Sensory),
     r(Isa, "FMA59101", "lacrimal gland", Sensory),
-    r(Isa, "FMA52781", "external ear", Sensory),
     r(PartOf, "FMA9668", "endocrine system", Endocrine),
     r(Isa, "FMA9604", "adrenal gland", Endocrine),
     r(PartOf, "FMA9607", "thymus", Endocrine),
     r(Isa, "FMA13889", "pituitary gland", Endocrine),
     r(Isa, "FMA7163", "skin", Integumentary),
+    // Kulak kepçesi ve dudak kaynakta deriden ayrı parçalar. Duyu ve "Diğer"deyken deri açıkken yüz eksik
+    // görünüyordu (29 Ara 2026).
+    r(Isa, "FMA52781", "external ear", Integumentary),
+    r(Isa, "FMA59816", "lip", Integumentary),
     r(Isa, "FMA70752", "set of hairs", Integumentary),
     r(Isa, "FMA53667", "hair", Integumentary),
     // "Diğer"de kalanlar (7 Ara 2026): her kök yalnız Other'daki OBJ'leri topluyor, başka sistemden almıyor.
@@ -212,6 +215,15 @@ mod tests {
         assert_eq!(a["FJ2"], Skeletal); // ikisinde de var; iskelet önce
         assert_eq!(a["FJ3"], Digestive);
         assert_eq!(a["FJ9"], Other);
+    }
+
+    #[test]
+    fn ear_and_lip_belong_to_skin() {
+        for id in ["FMA7163", "FMA52781", "FMA59816"] {
+            let of: Vec<_> = SYSTEM_ROOTS.iter().filter(|r| r.id == id).collect();
+            assert_eq!(of.len(), 1, "{id}");
+            assert_eq!(of[0].system, Integumentary, "{id}");
+        }
     }
 
     #[test]

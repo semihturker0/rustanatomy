@@ -35,7 +35,7 @@ impl AssetLoader for FontLoader {
 
 /// Yüklenmekte olan font; eklenince kaldırılır.
 #[derive(Resource)]
-struct PendingFont(Handle<FontFile>);
+pub struct PendingFont(Handle<FontFile>);
 
 /// Japonca font yüklendi mi (yüklenmediyse dil düğmesi Latin harfle yazılır).
 #[derive(Resource, Default)]
@@ -108,7 +108,9 @@ mod tests {
         let ctx = egui::Context::default();
         let id = egui::FontId::proportional(14.0);
         let text = "舌骨 日本語 だいたいこつ";
-        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
         assert!(!ctx.fonts_mut(|f| f.has_glyphs(&id, "舌骨")));
         ctx.add_font(egui::epaint::text::FontInsert::new(
             "ja",
@@ -118,7 +120,9 @@ mod tests {
                 priority: egui::epaint::text::FontPriority::Lowest,
             }],
         ));
-        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
         assert!(ctx.fonts_mut(|f| f.has_glyphs(&id, text)));
         // Latin harfler hâlâ varsayılan fonttan; Japonca glifin genişliği var.
         let w = ctx.fonts_mut(|f| f.glyph_width(&id, '舌'));

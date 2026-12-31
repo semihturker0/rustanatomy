@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+pub mod progress;
 pub mod quiz;
 pub mod search;
 

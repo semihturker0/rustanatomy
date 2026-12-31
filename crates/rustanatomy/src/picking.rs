@@ -10,12 +10,20 @@
 
 use crate::camera::DragDistance;
 use crate::data::Parts;
+use crate::hair::HairView;
+use crate::layers::Layers;
 use crate::quiz::Quiz;
+use anatomy_core::System;
 use bevy::gltf::GltfMeshName;
+use bevy::input::mouse::AccumulatedMouseScroll;
+use bevy::input::touch::Touches;
+use bevy::input::InputSystems;
 use bevy::picking::events::PointerClick;
+use bevy::picking::mesh_picking::MeshPickingSettings;
 use bevy::picking::pointer::PointerButton;
+use bevy::picking::PickingSystems;
 use bevy::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Sürükleme bundan uzunsa (piksel) tıklama sayılmaz: kamerayı döndürürken seçim değişmesin.
 const CLICK_SLOP: f32 = 6.0;
@@ -48,6 +56,10 @@ const XRAY_ALPHA: f32 = 0.12;
 #[derive(Resource, Default, PartialEq)]
 pub struct SkinXRay(pub bool);
 
+/// Tek tek gizlenen yapılar (kasları soymak için). Seçilen yapı gizliyse de görünür.
+#[derive(Resource, Default)]
+pub struct Hidden(pub HashSet<String>);
+
 /// Özgün materyal -> yarı saydam kopyası (sistem başına bir kez üretilir).
 #[derive(Resource, Default)]
 struct XRayMaterials(HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>);
@@ -65,12 +77,69 @@ impl Plugin for SelectionPlugin {
             .init_resource::<ViewMode>()
             .init_resource::<XRayMaterials>()
             .init_resource::<SkinXRay>()
+            .init_resource::<Hidden>()
+            .init_resource::<HairView>()
+            .add_systems(
+                PreUpdate,
+                pick_when_needed
+                    .after(InputSystems)
+                    .before(PickingSystems::Backend),
+            )
             .add_systems(Startup, create_highlight)
             .add_systems(
                 Update,
-                (remember_base, clear_on_escape, apply_view.in_set(ApplyView)).chain(),
+                (
+                    remember_base,
+                    clear_on_escape,
+                    drop_hidden_selection,
+                    apply_view.in_set(ApplyView),
+                )
+                    .chain(),
             )
             .add_observer(on_click);
+    }
+}
+
+/// Işın denetimi açık katmanların bütün üçgenlerine bakar; fare gezerken ya da model döndürülürken gereksiz.
+/// Yalnız tıklama (basıştan bırakışa, sürükleme sayılana kadar) ve yakınlaşma (imlecin altındaki yüzey) için
+/// yapılır. Bevy tıklamayı bırakıştan **önceki** karenin sonucuna göre verir: basılıyken açık kalmalı.
+fn pick_when_needed(
+    buttons: Res<ButtonInput<MouseButton>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    touches: Res<Touches>,
+    drag: Res<DragDistance>,
+    mut settings: ResMut<MeshPickingSettings>,
+) {
+    let pressed =
+        buttons.get_just_pressed().next().is_some() || touches.iter_just_pressed().next().is_some();
+    let held = buttons.get_pressed().next().is_some() || touches.iter().next().is_some();
+    let needed = pressed || scroll.delta.y != 0.0 || (held && drag.0 <= CLICK_SLOP);
+    // İşaretli kamera yok: `require_markers` açıkken hiç ışın yollanmaz.
+    settings.require_markers = !needed;
+}
+
+/// Seçili yapının sistemi ya da kıl düğmesi kapatıldıysa seçimi kaldır. Yoksa "diğerleri gizli" kipinde ekran
+/// bomboş kalıyordu.
+fn drop_hidden_selection(
+    layers: Res<Layers>,
+    hair: Res<HairView>,
+    parts: Res<Parts>,
+    mut selection: ResMut<Selection>,
+) {
+    if !layers.is_changed() && !hair.is_changed() {
+        return;
+    }
+    let gone = selection
+        .0
+        .as_deref()
+        .and_then(|id| parts.get(id))
+        .is_some_and(|p| {
+            p.body() != layers.body()
+                || System::from_stem(&p.system).is_some_and(|s| !layers.is_visible(s))
+                || hair.hides(parts.hair(&p.fma))
+        });
+    if gone {
+        selection.0 = None;
     }
 }
 
@@ -141,6 +210,8 @@ fn apply_view(
     selection: Res<Selection>,
     mode: Res<ViewMode>,
     skin: Res<SkinXRay>,
+    hidden: Res<Hidden>,
+    hair: Res<HairView>,
     parts: Res<Parts>,
     highlight: Res<HighlightMaterial>,
     mut xray: ResMut<XRayMaterials>,
@@ -157,6 +228,8 @@ fn apply_view(
     if !selection.is_changed()
         && !mode.is_changed()
         && !skin.is_changed()
+        && !hidden.is_changed()
+        && !hair.is_changed()
         && !parts.is_changed()
         && added.is_empty()
     {
@@ -167,6 +240,9 @@ fn apply_view(
         let is_selected = selected == Some(name.0.as_str());
         let (want, vis) = match (is_selected, selected.is_some(), *mode) {
             (true, _, _) => (highlight.0.clone(), Visibility::Inherited),
+            _ if hidden.0.contains(&name.0) || hair.hides(parts.hair(&name.0)) => {
+                (base.0.clone(), Visibility::Hidden)
+            }
             (false, true, ViewMode::Isolate) => (base.0.clone(), Visibility::Hidden),
             (false, true, ViewMode::XRay) => (
                 xray_of(&base.0, &mut xray, &mut materials),
@@ -175,7 +251,6 @@ fn apply_view(
             _ => (base.0.clone(), Visibility::Inherited),
         };
         let is_skin = parts
-            .0
             .get(&name.0)
             .is_some_and(|p| p.system == "integumentary");
         let want = if skin.0 && is_skin && !is_selected && vis != Visibility::Hidden {
@@ -207,4 +282,47 @@ fn xray_of(
     let h = materials.add(m);
     cache.0.insert(base.id(), h.clone());
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::PartInfo;
+    use crate::hair::Hair;
+
+    #[test]
+    fn turning_hair_off_drops_its_selection() {
+        let part = |fma: &str, name: &str| PartInfo {
+            fma: fma.into(),
+            name: Some(name.into()),
+            system: "integumentary".into(),
+            body: String::new(),
+            parent: None,
+            files: Vec::new(),
+            min: [0.0; 3],
+            max: [0.1; 3],
+        };
+        let mut layers = Layers::default();
+        layers.set(System::Integumentary, true);
+        let mut app = App::new();
+        app.insert_resource(layers)
+            .insert_resource(Parts::new(vec![
+                part("H", "hair of head"),
+                part("S", "skin"),
+            ]))
+            .init_resource::<HairView>()
+            .init_resource::<Selection>()
+            .add_systems(Update, drop_hidden_selection);
+        let mut selected_after = |id: &str, on: bool| {
+            app.world_mut().resource_mut::<Selection>().0 = Some(id.into());
+            app.world_mut()
+                .resource_mut::<HairView>()
+                .set(Hair::Head, on);
+            app.update();
+            app.world().resource::<Selection>().0.clone()
+        };
+        assert_eq!(selected_after("H", true).as_deref(), Some("H"));
+        assert_eq!(selected_after("H", false), None);
+        assert_eq!(selected_after("S", false).as_deref(), Some("S"));
+    }
 }

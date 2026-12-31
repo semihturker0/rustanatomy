@@ -5,13 +5,14 @@
 //! ```text
 //! rustanatomy --snapshot out.png [--layers skeletal,integumentary] [--female] [--yaw 0.6]
 //!             [--pitch 0.1] [--select FMA24474] [--mode normal|isolate|xray] [--shadows] [--skin-xray]
-//!             [--size 900x1200]
+//!             [--size 900x1200] [--focus FMA54241] [--no-hair] [--pubic-hair]
 //! ```
-//! İstenen katmanlar yüklenip birkaç kare çizildikten sonra PNG kaydedilir ve program kapanır.
+//! `--focus` parçayı seçmeden (vurgusuz) çerçeveler. İstenen katmanlar yüklenip birkaç kare çizildikten sonra PNG kaydedilir ve program kapanır.
 //! egui paneli çizilmez (yalnız 3B sahne).
 
 use crate::camera::OrbitCamera;
 use crate::data::Parts;
+use crate::hair::{Hair, HairView};
 use crate::layers::{LayerState, Layers};
 use crate::picking::{Selection, SkinXRay, ViewMode};
 use crate::Shadows;
@@ -31,6 +32,8 @@ pub struct SnapshotArgs {
     pub yaw: f32,
     pub pitch: f32,
     pub select: Option<String>,
+    pub focus: Option<String>,
+    pub hair: HairView,
     pub mode: ViewMode,
     pub shadows: bool,
     pub skin_xray: bool,
@@ -53,6 +56,8 @@ pub fn parse() -> Option<SnapshotArgs> {
         yaw: 0.0,
         pitch: 0.0,
         select: None,
+        focus: None,
+        hair: HairView::default(),
         mode: ViewMode::Normal,
         shadows: false,
         skin_xray: false,
@@ -81,6 +86,9 @@ pub fn parse() -> Option<SnapshotArgs> {
             "--skin-xray" => s.skin_xray = true,
             "--yaw" => s.yaw = val().parse().unwrap_or_else(|_| fail("--yaw sayı")),
             "--pitch" => s.pitch = val().parse().unwrap_or_else(|_| fail("--pitch sayı")),
+            "--no-hair" => s.hair.set(Hair::Head, false),
+            "--pubic-hair" => s.hair.set(Hair::Pubic, true),
+            "--focus" => s.focus = Some(val()),
             "--select" => s.select = Some(val()),
             "--mode" => {
                 s.mode = match val().as_str() {
@@ -155,6 +163,7 @@ fn drive(
     mut mode: ResMut<ViewMode>,
     mut shadows: ResMut<Shadows>,
     mut skin: ResMut<SkinXRay>,
+    mut hair: ResMut<HairView>,
     mut cams: Query<&mut OrbitCamera>,
     mut progress: ResMut<Progress>,
     mut exit: MessageWriter<AppExit>,
@@ -165,7 +174,7 @@ fn drive(
         exit.write(AppExit::error());
         return;
     }
-    if parts.0.is_empty() {
+    if parts.is_empty() {
         return; // parts.json henüz yüklenmedi
     }
     if !progress.configured {
@@ -183,16 +192,18 @@ fn drive(
         *mode = args.mode;
         shadows.0 = args.shadows;
         skin.0 = args.skin_xray;
+        *hair = args.hair;
         if let Ok(mut cam) = cams.single_mut() {
             let focus = args
-                .select
+                .focus
                 .as_ref()
-                .and_then(|f| parts.0.get(f))
+                .or(args.select.as_ref())
+                .and_then(|f| parts.get(f))
                 .map(|p| (Vec3::from(p.min), Vec3::from(p.max)));
-            let female_box = crate::body_bounds(&parts, Body::Female);
+            let female_box = parts.bounds(Body::Female);
             match (focus, args.female, female_box) {
                 (Some((a, b)), _, _) => cam.focus(a, b),
-                (None, true, Some((a, b))) => cam.focus(a, b),
+                (None, true, Some((a, b))) => cam.show_body(a, b),
                 _ => {}
             }
             cam.yaw = args.yaw;

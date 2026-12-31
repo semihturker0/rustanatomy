@@ -2,8 +2,10 @@
 //!
 //! Bevy varlık sistemiyle yüklenir: masaüstünde dosyadan, web'de HTTP'den aynı kodla.
 
+use crate::hair::Hair;
+use crate::text::{self, Text};
 use anatomy_core::search::SearchIndex;
-use anatomy_core::{Body, FmaId, Lang, Term, TermTable};
+use anatomy_core::{Body, FmaId, Lang, System, Term, TermTable};
 use bevy::asset::{io::Reader, AssetLoader, LoadContext};
 use bevy::prelude::*;
 use serde::Deserialize;
@@ -13,6 +15,9 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Deserialize)]
 pub struct PartInfo {
     pub fma: String,
+    /// İngilizce ad; yalnız kılları tanımak için. Gösterilen adlar terms.json'dan gelir.
+    #[serde(default)]
+    pub name: Option<String>,
     pub system: String,
     /// "male" ya da "female"; erkekte yazılmaz.
     #[serde(default)]
@@ -45,9 +50,70 @@ struct PartsFile(Vec<PartInfo>);
 #[derive(Asset, TypePath)]
 struct TermsFile(HashMap<String, HashMap<String, TermJson>>);
 
-/// Yüklenmiş parçalar: FMA id -> bilgi.
+/// Yüklenmiş parçalar: FMA id -> bilgi. Panelin her karede sorduğu sayımlar yüklenirken bir kez yapılır.
 #[derive(Resource, Default)]
-pub struct Parts(pub HashMap<String, PartInfo>);
+pub struct Parts {
+    by_id: HashMap<String, PartInfo>,
+    counts: HashMap<(Body, System), usize>,
+    bounds: HashMap<Body, (Vec3, Vec3)>,
+    hairs: HashMap<String, Hair>,
+}
+
+impl Parts {
+    pub(crate) fn new(list: Vec<PartInfo>) -> Self {
+        let mut parts = Parts::default();
+        for p in list {
+            if let Some(s) = System::from_stem(&p.system) {
+                *parts.counts.entry((p.body(), s)).or_default() += 1;
+            }
+            let (min, max) = (Vec3::from(p.min), Vec3::from(p.max));
+            let b = parts.bounds.entry(p.body()).or_insert((min, max));
+            *b = (b.0.min(min), b.1.max(max));
+            if let Some(h) = Hair::of(&p.system, p.name.as_deref().unwrap_or_default()) {
+                parts.hairs.insert(p.fma.clone(), h);
+            }
+            parts.by_id.insert(p.fma.clone(), p);
+        }
+        parts
+    }
+
+    pub fn get(&self, id: &str) -> Option<&PartInfo> {
+        self.by_id.get(id)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &PartInfo> {
+        self.by_id.values()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+
+    pub fn count(&self, body: Body, system: System) -> usize {
+        self.counts.get(&(body, system)).copied().unwrap_or(0)
+    }
+
+    /// Parça kılsa türü.
+    pub fn hair(&self, id: &str) -> Option<Hair> {
+        self.hairs.get(id).copied()
+    }
+
+    /// Bedende bu türden kıl var mı?
+    pub fn has_hair(&self, body: Body, hair: Hair) -> bool {
+        self.hairs
+            .iter()
+            .any(|(id, h)| *h == hair && self.get(id).is_some_and(|p| p.body() == body))
+    }
+
+    /// Bedenin sınır kutusu.
+    pub fn bounds(&self, body: Body) -> Option<(Vec3, Vec3)> {
+        self.bounds.get(&body).copied()
+    }
+}
+
+/// Yüklenemeyen veri dosyaları; panelde uyarı olarak görünür.
+#[derive(Resource, Default)]
+pub struct LoadProblems(pub Vec<Text>);
 
 /// Yüklenmiş terimler (eksik çeviri İngilizceye düşer).
 #[derive(Resource, Default)]
@@ -66,8 +132,9 @@ impl Terms {
     }
 }
 
+/// Yüklenmesi süren veri dosyaları; ikisi de bitince (ya da başarısız olunca) kaldırılır.
 #[derive(Resource)]
-struct Pending {
+pub struct Pending {
     parts: Option<Handle<PartsFile>>,
     terms: Option<Handle<TermsFile>>,
 }
@@ -85,6 +152,7 @@ impl Plugin for DataPlugin {
                 Ok(TermsFile(serde_json::from_slice(b)?))
             }))
             .init_resource::<Parts>()
+            .init_resource::<LoadProblems>()
             .init_resource::<Terms>()
             .init_resource::<Search>()
             .add_systems(Startup, start_loading)
@@ -99,8 +167,11 @@ fn start_loading(mut commands: Commands, assets: Res<AssetServer>) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_loading(
     mut commands: Commands,
+    assets: Res<AssetServer>,
+    mut problems: ResMut<LoadProblems>,
     mut pending: ResMut<Pending>,
     mut parts_files: ResMut<Assets<PartsFile>>,
     mut terms_files: ResMut<Assets<TermsFile>>,
@@ -109,9 +180,16 @@ fn finish_loading(
     mut search: ResMut<Search>,
 ) {
     if let Some(file) = pending.parts.as_ref().and_then(|h| parts_files.remove(h)) {
-        parts.0 = file.0.into_iter().map(|p| (p.fma.clone(), p)).collect();
+        *parts = Parts::new(file.0);
         pending.parts = None;
-        info!("parts.json: {} kavram", parts.0.len());
+        info!("parts.json: {} kavram", parts.by_id.len());
+    } else if pending
+        .parts
+        .as_ref()
+        .is_some_and(|h| assets.load_state(h).is_failed())
+    {
+        pending.parts = None;
+        problems.0.push(text::PARTS_FAILED);
     }
     if let Some(file) = pending.terms.as_ref().and_then(|h| terms_files.remove(h)) {
         let mut table = TermTable::default();
@@ -134,6 +212,13 @@ fn finish_loading(
         terms.0 = table;
         pending.terms = None;
         info!("terms.json: arama dizini {} kavram", search.0.len());
+    } else if pending
+        .terms
+        .as_ref()
+        .is_some_and(|h| assets.load_state(h).is_failed())
+    {
+        pending.terms = None;
+        problems.0.push(text::TERMS_FAILED);
     }
     if pending.parts.is_none() && pending.terms.is_none() {
         commands.remove_resource::<Pending>();

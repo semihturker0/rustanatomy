@@ -10,6 +10,8 @@ use crate::camera::OrbitCamera;
 use crate::data::{Parts, Terms};
 use crate::layers::Layers;
 use crate::picking::{ApplyView, Selection, ViewMode};
+use crate::store::Study;
+use crate::text;
 use anatomy_core::quiz::{options_lang, Item, Kind, Round, Score};
 use anatomy_core::{Lang, System};
 use bevy::gltf::GltfMeshName;
@@ -32,9 +34,6 @@ const MIN_FOCUS_DISTANCE: f32 = 0.5;
 /// Görünüm değişince görünürlüklerin sahneye işlenmesi için beklenen kare.
 const SETTLE_FRAMES: u8 = 2;
 
-/// Seçim bilgisindekiyle aynı not (main.rs).
-const NO_TRANSLATION: &str = "(bu dilde çeviri yok, İngilizce gösteriliyor)";
-
 const GOOD: egui::Color32 = egui::Color32::from_rgb(110, 200, 120);
 const BAD: egui::Color32 = egui::Color32::from_rgb(235, 110, 100);
 
@@ -51,6 +50,8 @@ enum Outcome {
     Done {
         score: Score,
         missed: Vec<String>,
+        /// Yanlış bilinip tekrarında doğru bilinenler.
+        learned: Vec<String>,
     },
     /// Açık sistemlerde sorulacak yeterli yapı yok.
     TooFew,
@@ -72,11 +73,18 @@ pub struct Quiz {
     /// bitince geri dönülür.
     saved_cam: Option<(Vec3, f32)>,
     settle: u8,
+    /// "İlerlemeyi sil"e basıldı, onay bekleniyor.
+    confirm_reset: bool,
 }
 
 impl Quiz {
     pub fn running(&self) -> bool {
         self.round.is_some()
+    }
+
+    /// Soru hazırlanıyor ya da işlenmeyi bekleyen bir düğme var: olay gelmese de kareler sürmeli.
+    pub fn busy(&self) -> bool {
+        self.command.is_some() || self.round.as_ref().is_some_and(|r| r.question().is_none())
     }
 
     /// Modelde bir yapıya tıklandı: yalnız Bul kipinde cevaptır.
@@ -91,12 +99,14 @@ pub struct QuizPlugin;
 
 impl Plugin for QuizPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Quiz>().add_systems(
-            Update,
-            (run_command, next_question.run_if(waiting_for_question))
-                .chain()
-                .before(ApplyView),
-        );
+        app.init_resource::<Quiz>()
+            .init_resource::<Study>()
+            .add_systems(
+                Update,
+                (run_command, next_question.run_if(waiting_for_question))
+                    .chain()
+                    .before(ApplyView),
+            );
     }
 }
 
@@ -111,7 +121,6 @@ fn extent(p: &crate::data::PartInfo) -> f32 {
 /// Gösterilen bedenin açık sistemlerindeki yapılar.
 fn pool(kind: Kind, parts: &Parts, terms: &Terms, layers: &Layers) -> Vec<Item> {
     let mut items: Vec<Item> = parts
-        .0
         .values()
         .filter(|p| p.body() == layers.body())
         .filter(|p| kind == Kind::Name || extent(p) >= MIN_FIND_SIZE)
@@ -137,6 +146,7 @@ fn pool(kind: Kind, parts: &Parts, terms: &Terms, layers: &Layers) -> Vec<Item> 
 #[allow(clippy::too_many_arguments)]
 fn run_command(
     mut quiz: ResMut<Quiz>,
+    mut study: ResMut<Study>,
     time: Res<Time<Real>>,
     parts: Res<Parts>,
     terms: Res<Terms>,
@@ -177,11 +187,14 @@ fn run_command(
             };
             // Bul kipinde doğru yapı şimdi gösterilir; yanlışta kamera da oraya gider.
             let target = round.question().map(|q| q.target.clone());
+            if let Some(q) = round.question().filter(|q| !q.repeat) {
+                study.0.answered(&q.target, correct);
+            }
             if round.kind() == Kind::Find {
                 if !correct {
                     *mode = ViewMode::XRay;
                     if let (Some(p), Ok(mut cam)) = (
-                        target.as_ref().and_then(|t| parts.0.get(t)),
+                        target.as_ref().and_then(|t| parts.get(t)),
                         cams.single_mut(),
                     ) {
                         quiz.saved_cam = Some((cam.target, cam.distance));
@@ -233,6 +246,7 @@ fn finish(quiz: &mut Quiz, layers: &mut Layers, selection: &mut Selection, mode:
         quiz.outcome = Some(Outcome::Done {
             score: round.score(),
             missed: round.missed().to_vec(),
+            learned: round.learned().to_vec(),
         });
     }
     if let Some(saved) = quiz.saved.take() {
@@ -284,7 +298,7 @@ fn next_question(
             if let Some(q) = round.question() {
                 *mode = ViewMode::XRay;
                 selection.0 = Some(q.target.clone());
-                if let (Some(p), Ok(mut cam)) = (parts.0.get(&q.target), cams.single_mut()) {
+                if let (Some(p), Ok(mut cam)) = (parts.get(&q.target), cams.single_mut()) {
                     // Turdan önceki kamera; tur bitince geri konur.
                     quiz.saved_cam.get_or_insert((cam.target, cam.distance));
                     look_at(&mut cam, p);
@@ -359,44 +373,40 @@ pub fn menu_ui(
     lang: Lang,
     ready: bool,
 ) -> Option<String> {
-    let tr = lang == Lang::Tr;
     let mut go_to = None;
     let mut close = false;
     match &quiz.outcome {
         None => {}
         Some(Outcome::TooFew) => {
-            ui.label(if tr {
-                "Açık sistemlerde yeterli yapı yok. \"Sistemler\"den bir sistem aç."
-            } else {
-                "Not enough structures in the open systems. Turn one on under \"Systems\"."
-            });
+            ui.label(text::QUIZ_TOO_FEW.get(lang));
             ui.separator();
         }
-        Some(Outcome::Done { score, missed }) => {
-            ui.strong(if tr { "Quiz bitti" } else { "Quiz finished" });
-            score_ui(ui, *score, tr);
+        Some(Outcome::Done {
+            score,
+            missed,
+            learned,
+        }) => {
+            ui.strong(text::QUIZ_DONE.get(lang));
+            score_ui(ui, *score, lang);
             if score.asked() == 0 {
-                ui.small(if tr {
-                    "Cevaplanan soru yok."
-                } else {
-                    "No questions answered."
-                });
+                ui.small(text::QUIZ_NONE_ANSWERED.get(lang));
             }
             if !missed.is_empty() {
-                ui.label(if tr {
-                    "Yanlış bilinenler (görmek için tıkla):"
-                } else {
-                    "Missed (click to view):"
-                });
+                ui.label(text::QUIZ_MISSED.get(lang));
                 for id in missed {
-                    if ui.selectable_label(false, terms.name(id, lang).0).clicked() {
+                    let mut label = egui::RichText::new(terms.name(id, lang).0);
+                    if learned.contains(id) {
+                        label = label.color(GOOD); // tekrarında doğru bilindi
+                    }
+                    if ui.selectable_label(false, label).clicked() {
                         go_to = Some(id.clone());
                     }
                 }
+                if !learned.is_empty() {
+                    ui.small(text::QUIZ_LEARNED.get(lang));
+                }
             }
-            close = ui
-                .button(if tr { "Özeti kapat" } else { "Close summary" })
-                .clicked();
+            close = ui.button(text::QUIZ_CLOSE.get(lang)).clicked();
             ui.separator();
         }
     }
@@ -406,29 +416,11 @@ pub fn menu_ui(
     egui::CollapsingHeader::new("Quiz")
         .default_open(false)
         .show(ui, |ui| {
-            ui.small(if tr {
-                "Sorular açık sistemlerden gelir."
-            } else {
-                "Questions come from the open systems."
-            });
+            ui.small(text::QUIZ_SOURCE.get(lang));
             ui.add_enabled_ui(ready, |ui| {
                 for (kind, label) in [
-                    (
-                        Kind::Find,
-                        if tr {
-                            "Adı verilen yapıyı bul"
-                        } else {
-                            "Find the named structure"
-                        },
-                    ),
-                    (
-                        Kind::Name,
-                        if tr {
-                            "İşaretli yapının adını seç"
-                        } else {
-                            "Name the marked structure"
-                        },
-                    ),
+                    (Kind::Find, text::QUIZ_FIND.get(lang)),
+                    (Kind::Name, text::QUIZ_NAME.get(lang)),
                 ] {
                     if ui.button(label).clicked() {
                         quiz.command = Some(Command::Start(kind));
@@ -436,19 +428,53 @@ pub fn menu_ui(
                 }
             });
             if !ready {
-                ui.small("yükleniyor…");
+                ui.small(text::LOADING.get(lang));
             }
         });
     go_to
 }
 
-fn score_ui(ui: &mut egui::Ui, score: Score, tr: bool) {
+/// Bütün turlardan biriken ilerleme; tur dışında, quiz başlığının altında.
+pub fn progress_ui(ui: &mut egui::Ui, quiz: &mut Quiz, study: &mut ResMut<Study>, lang: Lang) {
+    let c = study.0.counts();
+    if c.asked == 0 {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("{}: {}", text::STUDY_ASKED.get(lang), c.asked));
+        ui.colored_label(
+            GOOD,
+            format!("{}: {}", text::STUDY_KNOWN.get(lang), c.known),
+        )
+        .on_hover_text(text::STUDY_KNOWN_HELP.get(lang));
+        ui.colored_label(
+            BAD,
+            format!("{}: {}", text::STUDY_STRUGGLING.get(lang), c.struggling),
+        );
+    });
+    if quiz.confirm_reset {
+        ui.label(text::RESET_SURE.get(lang));
+        ui.horizontal(|ui| {
+            if ui.button(text::RESET_YES.get(lang)).clicked() {
+                study.0 = Default::default();
+                quiz.confirm_reset = false;
+            }
+            if ui.button(text::RESET_NO.get(lang)).clicked() {
+                quiz.confirm_reset = false;
+            }
+        });
+    } else if ui.small_button(text::RESET.get(lang)).clicked() {
+        quiz.confirm_reset = true;
+    }
+}
+
+fn score_ui(ui: &mut egui::Ui, score: Score, lang: Lang) {
     ui.horizontal(|ui| {
-        let (c, w, s) = if tr {
-            ("Doğru", "Yanlış", "Geçilen")
-        } else {
-            ("Correct", "Wrong", "Skipped")
-        };
+        let (c, w, s) = (
+            text::CORRECT.get(lang),
+            text::WRONG.get(lang),
+            text::SKIPPED.get(lang),
+        );
         ui.colored_label(GOOD, format!("{c}: {}", score.correct));
         ui.colored_label(BAD, format!("{w}: {}", score.wrong));
         ui.label(format!("{s}: {}", score.skipped));
@@ -457,7 +483,6 @@ fn score_ui(ui: &mut egui::Ui, score: Score, tr: bool) {
 
 /// Tur sırasında panelin içeriği.
 pub fn round_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) {
-    let tr = lang == Lang::Tr;
     let Some(round) = &quiz.round else {
         return;
     };
@@ -465,35 +490,31 @@ pub fn round_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) {
     let score = round.score();
     let question = round.question();
     let answered = question.is_some_and(|q| q.given.is_some());
-    let number = (score.asked() + usize::from(!answered)).min(round.length());
-    ui.strong(format!(
-        "{} {number}/{}",
-        if tr { "Soru" } else { "Question" },
-        round.length()
-    ));
-    score_ui(ui, score, tr);
+    if question.is_some_and(|q| q.repeat) {
+        ui.strong(text::REPEAT.get(lang));
+    } else {
+        let number = (score.asked() + usize::from(!answered)).min(round.length());
+        ui.strong(format!(
+            "{} {number}/{}",
+            text::QUESTION.get(lang),
+            round.length()
+        ));
+    }
+    score_ui(ui, score, lang);
     ui.separator();
 
     match question {
         None => {
-            ui.label(if tr {
-                "Soru hazırlanıyor…"
-            } else {
-                "Preparing…"
-            });
+            ui.label(text::PREPARING.get(lang));
         }
         Some(q) => {
             match round.kind() {
                 Kind::Find => {
-                    ui.label(if tr {
-                        "Modelde bul ve tıkla:"
-                    } else {
-                        "Find and click:"
-                    });
+                    ui.label(text::FIND_PROMPT.get(lang));
                     let (name, missing) = terms.name(&q.target, lang);
                     ui.heading(name);
                     if missing {
-                        ui.small(NO_TRANSLATION);
+                        ui.small(text::NO_TRANSLATION.get(lang));
                     }
                     // Çeviri başka bir yapıyla aynı olabilir; İngilizce ad tekildir.
                     let en = terms.name(&q.target, Lang::En).0;
@@ -502,14 +523,10 @@ pub fn round_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) {
                     }
                 }
                 Kind::Name => {
-                    ui.label(if tr {
-                        "İşaretli yapının adı ne?"
-                    } else {
-                        "What is the marked structure?"
-                    });
+                    ui.label(text::NAME_PROMPT.get(lang));
                     let shown = options_lang(&terms.0, &q.options, lang);
                     if shown != lang {
-                        ui.small(NO_TRANSLATION);
+                        ui.small(text::NO_TRANSLATION.get(lang));
                     }
                     for id in &q.options {
                         let mut text = egui::RichText::new(terms.name(id, shown).0);
@@ -530,24 +547,16 @@ pub fn round_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) {
             if let Some(given) = &q.given {
                 ui.separator();
                 if *given == q.target {
-                    ui.colored_label(GOOD, if tr { "Doğru!" } else { "Correct!" });
+                    ui.colored_label(GOOD, text::IS_CORRECT.get(lang));
                 } else {
-                    ui.colored_label(BAD, if tr { "Yanlış." } else { "Wrong." });
+                    ui.colored_label(BAD, text::IS_WRONG.get(lang));
                     if round.kind() == Kind::Find {
                         ui.label(format!(
                             "{} {}",
-                            if tr {
-                                "Tıkladığın:"
-                            } else {
-                                "You clicked:"
-                            },
+                            text::YOU_CLICKED.get(lang),
                             terms.name(given, lang).0
                         ));
-                        ui.label(if tr {
-                            "Doğru yapı modelde işaretlendi."
-                        } else {
-                            "The right structure is now marked."
-                        });
+                        ui.label(text::NOW_MARKED.get(lang));
                     }
                 }
             }
@@ -557,26 +566,22 @@ pub fn round_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) {
     ui.separator();
     ui.horizontal(|ui| {
         if answered {
-            let last = score.asked() >= round.length();
-            let label = match (last, tr) {
-                (true, true) => "Sonucu gör",
-                (true, false) => "See result",
-                (false, true) => "Sonraki",
-                (false, false) => "Next",
-            };
+            let label = if round.is_last() {
+                text::SEE_RESULT
+            } else {
+                text::NEXT
+            }
+            .get(lang);
             if ui.button(label).clicked() {
                 command = Some(Command::Next);
             }
         } else if ui
-            .add_enabled(
-                question.is_some(),
-                egui::Button::new(if tr { "Geç" } else { "Skip" }),
-            )
+            .add_enabled(question.is_some(), egui::Button::new(text::SKIP.get(lang)))
             .clicked()
         {
             command = Some(Command::Skip);
         }
-        if ui.button(if tr { "Bitir" } else { "Finish" }).clicked() {
+        if ui.button(text::FINISH.get(lang)).clicked() {
             command = Some(Command::Finish);
         }
     });
@@ -591,6 +596,35 @@ mod tests {
     use anatomy_core::quiz::OPTIONS;
     use anatomy_core::Body;
 
+    /// Deri (kıl, kulak ve dudak dahil) açık olsa da sorulmaz.
+    #[test]
+    fn skin_and_hair_are_never_asked() {
+        let part = |fma: &str, name: &str, system: &str| crate::data::PartInfo {
+            fma: fma.into(),
+            name: Some(name.into()),
+            system: system.into(),
+            body: String::new(),
+            parent: None,
+            files: Vec::new(),
+            min: [0.0; 3],
+            max: [0.1; 3],
+        };
+        let parts = Parts::new(vec![
+            part("A", "femur", "skeletal"),
+            part("B", "pubic hair", "integumentary"),
+            part("C", "hair of head", "integumentary"),
+        ]);
+        let mut layers = Layers::default();
+        layers.set(System::Integumentary, true);
+        for kind in [Kind::Find, Kind::Name] {
+            let ids: Vec<String> = pool(kind, &parts, &Terms::default(), &layers)
+                .into_iter()
+                .map(|i| i.id)
+                .collect();
+            assert_eq!(ids, ["A"]);
+        }
+    }
+
     /// Gerçek varlıklarla her bedenin her sisteminde tur kurulur mu, örnek sorular yazdırılır:
     /// `cargo test -p rustanatomy -- --ignored --nocapture gercek`.
     #[test]
@@ -599,14 +633,9 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/parts.json");
         let bytes = std::fs::read(path).unwrap();
         let list: Vec<crate::data::PartInfo> = serde_json::from_slice(&bytes).unwrap();
-        // `PartInfo` adı okumaz (uygulama adları terms.json'dan alır).
-        let raw: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
-        let names: std::collections::HashMap<String, String> = raw
+        let names: std::collections::HashMap<String, String> = list
             .iter()
-            .map(|p| {
-                let text = |k: &str| p[k].as_str().unwrap().to_owned();
-                (text("fma"), text("name"))
-            })
+            .map(|p| (p.fma.clone(), p.name.clone().unwrap()))
             .collect();
         for body in Body::ALL {
             for system in System::ALL {

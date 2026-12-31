@@ -19,6 +19,14 @@
   <div id="loading">Yükleniyor…</div>
   <canvas id="bevy"></canvas>
   <script>
+    // Program dosyası inmez ya da başlamazsa sonsuza dek "Yükleniyor…" yazmasın.
+    const failed = (e) => {
+      const l = document.getElementById("loading");
+      if (l) l.textContent = "Yüklenemedi. Sayfayı yenile; sürerse bağlantıyı denetle. (" +
+        (e.reason || e.message || "dosya bulunamadı") + ")";
+    };
+    addEventListener("error", failed, true);
+    addEventListener("unhandledrejection", failed);
     // Bevy canvas'a ilk kareyi çizince yükleniyor yazısını kaldır.
     new MutationObserver((_, obs) => {
       const c = document.getElementById("bevy");
