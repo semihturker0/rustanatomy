@@ -13,6 +13,7 @@ use crate::data::Parts;
 use crate::hair::HairView;
 use crate::layers::Layers;
 use crate::quiz::Quiz;
+use anatomy_core::region::Region;
 use anatomy_core::System;
 use bevy::gltf::GltfMeshName;
 use bevy::input::mouse::AccumulatedMouseScroll;
@@ -60,6 +61,10 @@ pub struct SkinXRay(pub bool);
 #[derive(Resource, Default)]
 pub struct Hidden(pub HashSet<String>);
 
+/// Gösterilen bölge; `None` bütün beden. Dışındaki yapılar gizlenir ve sorulmaz.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RegionView(pub Option<Region>);
+
 /// Özgün materyal -> yarı saydam kopyası (sistem başına bir kez üretilir).
 #[derive(Resource, Default)]
 struct XRayMaterials(HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>>);
@@ -79,6 +84,7 @@ impl Plugin for SelectionPlugin {
             .init_resource::<SkinXRay>()
             .init_resource::<Hidden>()
             .init_resource::<HairView>()
+            .init_resource::<RegionView>()
             .add_systems(
                 PreUpdate,
                 pick_when_needed
@@ -118,15 +124,16 @@ fn pick_when_needed(
     settings.require_markers = !needed;
 }
 
-/// Seçili yapının sistemi ya da kıl düğmesi kapatıldıysa seçimi kaldır. Yoksa "diğerleri gizli" kipinde ekran
+/// Seçili yapının sistemi ya da kıl düğmesi kapatıldıysa ya da yapı seçilen bölgenin dışındaysa seçimi kaldır. Yoksa "diğerleri gizli" kipinde ekran
 /// bomboş kalıyordu.
 fn drop_hidden_selection(
     layers: Res<Layers>,
     hair: Res<HairView>,
+    region: Res<RegionView>,
     parts: Res<Parts>,
     mut selection: ResMut<Selection>,
 ) {
-    if !layers.is_changed() && !hair.is_changed() {
+    if !layers.is_changed() && !hair.is_changed() && !region.is_changed() {
         return;
     }
     let gone = selection
@@ -137,6 +144,7 @@ fn drop_hidden_selection(
             p.body() != layers.body()
                 || System::from_stem(&p.system).is_some_and(|s| !layers.is_visible(s))
                 || hair.hides(parts.hair(&p.fma))
+                || parts.outside(region.0, &p.fma)
         });
     if gone {
         selection.0 = None;
@@ -212,6 +220,7 @@ fn apply_view(
     skin: Res<SkinXRay>,
     hidden: Res<Hidden>,
     hair: Res<HairView>,
+    region: Res<RegionView>,
     parts: Res<Parts>,
     highlight: Res<HighlightMaterial>,
     mut xray: ResMut<XRayMaterials>,
@@ -230,6 +239,7 @@ fn apply_view(
         && !skin.is_changed()
         && !hidden.is_changed()
         && !hair.is_changed()
+        && !region.is_changed()
         && !parts.is_changed()
         && added.is_empty()
     {
@@ -240,7 +250,10 @@ fn apply_view(
         let is_selected = selected == Some(name.0.as_str());
         let (want, vis) = match (is_selected, selected.is_some(), *mode) {
             (true, _, _) => (highlight.0.clone(), Visibility::Inherited),
-            _ if hidden.0.contains(&name.0) || hair.hides(parts.hair(&name.0)) => {
+            _ if hidden.0.contains(&name.0)
+                || hair.hides(parts.hair(&name.0))
+                || parts.outside(region.0, &name.0) =>
+            {
                 (base.0.clone(), Visibility::Hidden)
             }
             (false, true, ViewMode::Isolate) => (base.0.clone(), Visibility::Hidden),
@@ -311,6 +324,7 @@ mod tests {
                 part("S", "skin"),
             ]))
             .init_resource::<HairView>()
+            .init_resource::<RegionView>()
             .init_resource::<Selection>()
             .add_systems(Update, drop_hidden_selection);
         let mut selected_after = |id: &str, on: bool| {

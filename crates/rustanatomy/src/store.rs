@@ -7,11 +7,12 @@ use crate::camera::OrbitCamera;
 use crate::data::LoadProblems;
 use crate::hair::{Hair, HairView};
 use crate::layers::Layers;
-use crate::panel::UiLang;
-use crate::picking::SkinXRay;
+use crate::panel::{Tab, UiLang};
+use crate::picking::{RegionView, SkinXRay};
 use crate::quiz::Quiz;
 use crate::text;
 use anatomy_core::progress::{Progress, Record};
+use anatomy_core::region::Region;
 use anatomy_core::{Body, Lang, System};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -32,7 +33,10 @@ struct Save {
     /// yüklenmez, yoksa belleği aşan bir seçim uygulamayı her açılışta çökertirdi.
     opening: bool,
     lang: String,
+    tab: String,
     body: String,
+    /// Gösterilen bölge; boş: bütün beden.
+    region: String,
     /// Beden -> açık sistemler (dosya adlarıyla).
     layers: BTreeMap<String, Vec<String>>,
     transparent_skin: bool,
@@ -50,7 +54,9 @@ impl Default for Save {
             version: VERSION,
             opening: false,
             lang: Lang::En.code().into(),
+            tab: Tab::default().code().into(),
             body: Body::default().code().into(),
+            region: String::new(),
             layers: BTreeMap::new(),
             transparent_skin: false,
             free_movement: true,
@@ -153,9 +159,11 @@ impl Plugin for StorePlugin {
 #[derive(SystemParam)]
 struct State<'w> {
     lang: ResMut<'w, UiLang>,
+    tab: ResMut<'w, Tab>,
     layers: ResMut<'w, Layers>,
     skin: ResMut<'w, SkinXRay>,
     hair: ResMut<'w, HairView>,
+    region: ResMut<'w, RegionView>,
     study: ResMut<'w, Study>,
 }
 
@@ -185,7 +193,9 @@ fn restore(mut commands: Commands, mut state: State, mut problems: ResMut<LoadPr
     if let Some(l) = Lang::ALL.into_iter().find(|l| l.code() == save.lang) {
         state.lang.0 = l;
     }
+    *state.tab = Tab::from_code(&save.tab).unwrap_or_default();
     save.restore_layers(&mut state.layers);
+    state.region.0 = Region::from_code(&save.region);
     state.skin.0 = save.transparent_skin;
     state.hair.set(Hair::Head, save.hair);
     state.hair.set(Hair::Pubic, save.pubic_hair);
@@ -219,10 +229,12 @@ fn save_changes(
     now.version = VERSION;
     now.opening = state.layers.loading(&assets);
     now.lang = state.lang.0.code().into();
+    now.tab = state.tab.code().into();
     // Quiz turu katmanları geçici olarak değiştirir; turdan önceki hâl kayıtlı kalır.
     if !quiz.running() {
         now.set_layers(&state.layers);
     }
+    now.region = state.region.0.map_or("", Region::code).into();
     now.transparent_skin = state.skin.0;
     if let Ok(cam) = cams.single() {
         now.free_movement = cam.free;

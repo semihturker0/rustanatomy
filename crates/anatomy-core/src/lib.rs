@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 pub mod progress;
 pub mod quiz;
+pub mod region;
 pub mod search;
 
 /// FMA (Foundational Model of Anatomy) kimliği, örn. "FMA7088".

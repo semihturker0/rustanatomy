@@ -9,7 +9,7 @@
 use crate::camera::OrbitCamera;
 use crate::data::{Parts, Terms};
 use crate::layers::Layers;
-use crate::picking::{ApplyView, Selection, ViewMode};
+use crate::picking::{ApplyView, RegionView, Selection, ViewMode};
 use crate::store::Study;
 use crate::text;
 use anatomy_core::quiz::{options_lang, Item, Kind, Round, Score};
@@ -126,6 +126,7 @@ fn struggling<'a>(
     study: &'a Study,
     parts: &'a Parts,
     body: Body,
+    region: RegionView,
 ) -> impl Iterator<Item = (&'a str, System)> {
     study
         .0
@@ -133,17 +134,25 @@ fn struggling<'a>(
         .iter()
         .filter(|(_, r)| r.struggling())
         .filter_map(move |(id, _)| {
-            let p = parts.get(id).filter(|p| p.body() == body)?;
+            let p = parts
+                .get(id)
+                .filter(|p| p.body() == body && !parts.outside(region.0, id))?;
             let system = System::from_stem(&p.system)?;
             (system != System::Integumentary).then_some((id.as_str(), system))
         })
 }
 
 /// Gösterilen bedenin açık sistemlerindeki yapılar.
-fn pool(kind: Kind, parts: &Parts, terms: &Terms, layers: &Layers) -> Vec<Item> {
+fn pool(
+    kind: Kind,
+    parts: &Parts,
+    terms: &Terms,
+    layers: &Layers,
+    region: RegionView,
+) -> Vec<Item> {
     let mut items: Vec<Item> = parts
         .values()
-        .filter(|p| p.body() == layers.body())
+        .filter(|p| p.body() == layers.body() && !parts.outside(region.0, &p.fma))
         .filter(|p| kind == Kind::Name || extent(p) >= MIN_FIND_SIZE)
         .filter_map(|p| {
             let system = System::from_stem(&p.system)?;
@@ -171,6 +180,7 @@ fn run_command(
     time: Res<Time<Real>>,
     parts: Res<Parts>,
     terms: Res<Terms>,
+    region: Res<RegionView>,
     mut layers: ResMut<Layers>,
     mut selection: ResMut<Selection>,
     mut mode: ResMut<ViewMode>,
@@ -187,16 +197,16 @@ fn run_command(
             // Tohum: düğmeye basılan an (nanosaniye).
             let seed = time.elapsed().as_nanos() as u64;
             let round = if let Command::Start(kind) = c {
-                Round::new(kind, pool(kind, &parts, &terms, &layers), seed)
+                Round::new(kind, pool(kind, &parts, &terms, &layers, *region), seed)
             } else {
                 let (targets, systems): (HashSet<String>, HashSet<System>) =
-                    struggling(&study, &parts, body)
+                    struggling(&study, &parts, body, *region)
                         .map(|(id, s)| (id.to_owned(), s))
                         .unzip();
                 for s in systems {
                     layers.set(s, true);
                 }
-                let items = pool(Kind::Name, &parts, &terms, &layers);
+                let items = pool(Kind::Name, &parts, &terms, &layers, *region);
                 Round::practice(Kind::Name, items, &targets, seed)
             };
             let Some(round) = round else {
@@ -404,15 +414,8 @@ fn exposed(
     false
 }
 
-/// Tur dışında: biten turun özeti ya da başlatma düğmeleri. `ready`: açık katmanlar yüklendi.
-/// Özetteki bir yapıya tıklanırsa kimliğini döndürür (seç + odakla).
-pub fn menu_ui(
-    ui: &mut egui::Ui,
-    quiz: &mut Quiz,
-    terms: &Terms,
-    lang: Lang,
-    ready: bool,
-) -> Option<String> {
+/// Biten turun özeti (varsa). Özetteki bir yapıya tıklanırsa kimliğini döndürür (seç + odakla).
+pub fn outcome_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) -> Option<String> {
     let mut go_to = None;
     let mut close = false;
     match &quiz.outcome {
@@ -453,63 +456,82 @@ pub fn menu_ui(
     if close {
         quiz.outcome = None;
     }
-    egui::CollapsingHeader::new("Quiz")
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.small(text::QUIZ_SOURCE.get(lang));
-            ui.add_enabled_ui(ready, |ui| {
-                for (kind, label) in [
-                    (Kind::Find, text::QUIZ_FIND.get(lang)),
-                    (Kind::Name, text::QUIZ_NAME.get(lang)),
-                ] {
-                    if ui.button(label).clicked() {
-                        quiz.command = Some(Command::Start(kind));
-                    }
-                }
-            });
-            if !ready {
-                ui.small(text::LOADING.get(lang));
-            }
-        });
     go_to
 }
 
-/// Bütün turlardan biriken ilerleme; tur dışında, quiz başlığının altında.
+/// Tur başlatma düğmeleri. `ready`: açık katmanlar yüklendi.
+pub fn start_ui(ui: &mut egui::Ui, quiz: &mut Quiz, lang: Lang, ready: bool) {
+    ui.add_enabled_ui(ready, |ui| {
+        for (kind, label) in [(Kind::Name, text::QUIZ_NAME), (Kind::Find, text::QUIZ_FIND)] {
+            if big_button(ui, label.get(lang)) {
+                quiz.command = Some(Command::Start(kind));
+            }
+        }
+    });
+    let note = if ready {
+        text::QUIZ_SOURCE
+    } else {
+        text::LOADING
+    };
+    ui.small(note.get(lang));
+}
+
+/// Panel genişliğinde düğme.
+fn big_button(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> bool {
+    let size = egui::vec2(ui.available_width(), 38.0);
+    ui.add(egui::Button::new(label).wrap().min_size(size))
+        .clicked()
+}
+
+/// "Çalış" sekmesi: bütün turlardan biriken ilerleme ve gösterilen beden ile bölgede zorlanılan yapılar.
+/// Listedeki bir yapıya tıklanırsa kimliğini döndürür.
+#[allow(clippy::too_many_arguments)]
 pub fn progress_ui(
     ui: &mut egui::Ui,
     quiz: &mut Quiz,
     study: &mut ResMut<Study>,
     parts: &Parts,
+    terms: &Terms,
     body: Body,
+    region: RegionView,
     lang: Lang,
-) {
+) -> Option<String> {
     let c = study.0.counts();
     if c.asked == 0 {
-        return;
+        ui.label(text::STUDY_EMPTY.get(lang));
+        return None;
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.label(format!("{}: {}", text::STUDY_ASKED.get(lang), c.asked));
-        ui.colored_label(
-            GOOD,
-            format!("{}: {}", text::STUDY_KNOWN.get(lang), c.known),
-        )
-        .on_hover_text(text::STUDY_KNOWN_HELP.get(lang));
-        ui.colored_label(
-            BAD,
-            format!("{}: {}", text::STUDY_STRUGGLING.get(lang), c.struggling),
-        );
-    });
-    let weak = struggling(study, parts, body).count();
-    if weak > 0 {
-        let label = format!("{} ({weak})", text::PRACTICE.get(lang));
-        if ui
-            .button(label)
-            .on_hover_text(text::PRACTICE_HELP.get(lang))
-            .clicked()
-        {
+    ui.label(format!("{}: {}", text::STUDY_ASKED.get(lang), c.asked));
+    ui.colored_label(
+        GOOD,
+        format!("{}: {}", text::STUDY_KNOWN.get(lang), c.known),
+    );
+    ui.small(text::STUDY_KNOWN_HELP.get(lang));
+    ui.colored_label(
+        BAD,
+        format!("{}: {}", text::STUDY_STRUGGLING.get(lang), c.struggling),
+    );
+    let mut go_to = None;
+    let mut weak: Vec<&str> = struggling(study, parts, body, region)
+        .map(|(id, _)| id)
+        .collect();
+    if weak.is_empty() {
+        if c.struggling > 0 {
+            ui.small(text::STUDY_ELSEWHERE.get(lang));
+        }
+    } else {
+        if big_button(ui, format!("{} ({})", text::PRACTICE.get(lang), weak.len())) {
             quiz.command = Some(Command::Practice);
         }
+        ui.small(text::PRACTICE_HELP.get(lang));
+        weak.sort_by_key(|id| terms.name(id, lang).0);
+        for id in weak {
+            if ui.selectable_label(false, terms.name(id, lang).0).clicked() {
+                go_to = Some(id.to_owned());
+            }
+        }
     }
+    ui.separator();
     if quiz.confirm_reset {
         ui.label(text::RESET_SURE.get(lang));
         ui.horizontal(|ui| {
@@ -521,9 +543,10 @@ pub fn progress_ui(
                 quiz.confirm_reset = false;
             }
         });
-    } else if ui.small_button(text::RESET.get(lang)).clicked() {
+    } else if ui.button(text::RESET.get(lang)).clicked() {
         quiz.confirm_reset = true;
     }
+    go_to
 }
 
 fn score_ui(ui: &mut egui::Ui, score: Score, lang: Lang) {
@@ -595,7 +618,7 @@ pub fn round_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) {
                         }
                         let button = egui::Button::new(text)
                             .wrap()
-                            .min_size(egui::vec2(ui.available_width(), 28.0));
+                            .min_size(egui::vec2(ui.available_width(), 36.0));
                         if ui.add(button).clicked() && !answered {
                             command = Some(Command::Answer(id.clone()));
                         }
@@ -674,7 +697,7 @@ mod tests {
         let mut layers = Layers::default();
         layers.set(System::Integumentary, true);
         for kind in [Kind::Find, Kind::Name] {
-            let ids: Vec<String> = pool(kind, &parts, &Terms::default(), &layers)
+            let ids: Vec<String> = pool(kind, &parts, &Terms::default(), &layers, RegionView(None))
                 .into_iter()
                 .map(|i| i.id)
                 .collect();
@@ -707,8 +730,11 @@ mod tests {
         }
         study.0.answered("B", true);
         study.0.answered("B", true);
-        let weak: Vec<_> = struggling(&study, &parts, Body::Male).collect();
+        let weak: Vec<_> = struggling(&study, &parts, Body::Male, RegionView(None)).collect();
         assert_eq!(weak, [("A", System::Muscular)]);
+        // Adından başta sayılan "B" kemiğinin yanında; bölge dışında kalınca sorulmaz.
+        let leg = RegionView(Some(anatomy_core::region::Region::Leg));
+        assert_eq!(struggling(&study, &parts, Body::Male, leg).count(), 0);
     }
 
     /// Gerçek varlıklarla her bedenin her sisteminde tur kurulur mu, örnek sorular yazdırılır:

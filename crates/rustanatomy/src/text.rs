@@ -2,6 +2,8 @@
 //! `terms.json`dan gelir, burada değildir).
 
 use crate::hair::Hair;
+use crate::panel::Tab;
+use anatomy_core::region::Region;
 use anatomy_core::{Body, Lang, System};
 
 pub struct Text {
@@ -27,6 +29,11 @@ macro_rules! texts {
 }
 
 texts! {
+    TAB_EXPLORE: "Explore", "Keşfet";
+    TAB_STUDY: "Study", "Çalış";
+    TAB_QUIZ: "Quiz", "Quiz";
+    HELP: "How to move", "Nasıl gezilir";
+    SOURCES: "Sources (CC BY 4.0)", "Kaynaklar (CC BY 4.0)";
     BODY: "Body:", "Beden:";
     MALE: "Male", "Erkek";
     FEMALE: "Female", "Kadın";
@@ -65,7 +72,14 @@ texts! {
     VIEW_BACK: "Back", "Arka";
     VIEW_RIGHT: "Right", "Sağ";
     VIEW_LEFT: "Left", "Sol";
-    VIEW_RESET: "Whole body", "Tüm beden";
+    VIEW_RESET: "Reset", "Başa dön";
+    REGION: "Region:", "Bölge:";
+    REGION_ALL: "Whole body", "Tüm beden";
+    REGION_HEAD: "Head & neck", "Baş ve boyun";
+    REGION_CHEST: "Chest & back", "Göğüs ve sırt";
+    REGION_ABDOMEN: "Abdomen & pelvis", "Karın ve leğen";
+    REGION_ARM: "Arm", "Kol";
+    REGION_LEG: "Leg", "Bacak";
     CAMERA_HELP: "Left drag: rotate · Right drag: pan · Wheel / two fingers: zoom",
         "Sol sürükle: döndür · Sağ sürükle: kaydır · Tekerlek / iki parmak: yakınlaştır";
     DATA_MALE: "BodyParts3D © DBCLS, CC BY 4.0 (modified)", "BodyParts3D © DBCLS, CC BY 4.0 (değiştirildi)";
@@ -75,13 +89,16 @@ texts! {
     DATA_NLM: "NLM has not endorsed this application; the models may not reflect the most current data available from NLM.",
         "NLM bu uygulamayı onaylamamıştır; modeller NLM'nin en güncel verisini yansıtmayabilir.";
 
-    QUIZ_TOO_FEW: "Not enough structures in the open systems. Turn one on under \"Systems\".",
-        "Açık sistemlerde yeterli yapı yok. \"Sistemler\"den bir sistem aç.";
+    QUIZ_TOO_FEW: "Not enough structures in the open systems and this region. Turn on a system or choose a larger region.",
+        "Açık sistemlerde ve bu bölgede yeterli yapı yok. Bir sistem aç ya da bölgeyi genişlet.";
     QUIZ_DONE: "Quiz finished", "Quiz bitti";
     QUIZ_NONE_ANSWERED: "No questions answered.", "Cevaplanan soru yok.";
     QUIZ_MISSED: "Missed (click to view):", "Yanlış bilinenler (görmek için tıkla):";
     QUIZ_LEARNED: "Green: you got it right the second time.", "Yeşil: tekrarında doğru bildin.";
     REPEAT: "Once more: you missed this one", "Bir kez daha: bunu kaçırmıştın";
+    STUDY_EMPTY: "Nothing practised yet. Start a round in the Quiz tab; what you miss is collected here.",
+        "Henüz çalışılan yapı yok. Quiz sekmesinden bir tur başlat; yanlış bildiklerin burada toplanır.";
+    STUDY_ELSEWHERE: "What you struggle with is in another body or region.", "Zorlandıkların başka bedende ya da bölgede.";
     STUDY_ASKED: "Structures practised", "Çalışılan yapı";
     STUDY_KNOWN: "Known", "Bilinen";
     STUDY_KNOWN_HELP: "Answered correctly at least twice in a row.", "En az iki kez üst üste doğru bilinen.";
@@ -90,8 +107,8 @@ texts! {
     PRACTICE_HELP: "Asks only what you struggle with; two right answers in a row remove a structure from the list.",
         "Yalnız zorlandıklarını sorar; üst üste iki doğru yapıyı listeden çıkarır.";
     FREE_MOVE: "Free movement", "Serbest dolaşma";
-    FREE_HELP: "Left drag: turn around the point you hold · Right drag: pan · Wheel: move towards the cursor, also into the body · W A S D, Q E: fly (Shift: faster) · \"Whole body\": back",
-        "Sol sürükle: tuttuğun noktanın çevresinde dön · Sağ sürükle: kaydır · Tekerlek: imlece doğru ilerle, bedenin içine de girer · W A S D, Q E: uç (Shift: hızlı) · \"Tüm beden\": başa dön";
+    FREE_HELP: "Left drag: turn around the point you hold · Right drag: pan · Wheel: move towards the cursor, also into the body · W A S D, Q E: fly (Shift: faster) · \"Reset\": back",
+        "Sol sürükle: tuttuğun noktanın çevresinde dön · Sağ sürükle: kaydır · Tekerlek: imlece doğru ilerle, bedenin içine de girer · W A S D, Q E: uç (Shift: hızlı) · kaybolursan: \"Başa dön\"";
     RESET: "Delete progress", "İlerlemeyi sil";
     RESET_SURE: "Delete all quiz progress? This cannot be undone.", "Bütün quiz ilerlemesi silinsin mi? Geri alınamaz.";
     RESET_YES: "Delete", "Sil";
@@ -102,7 +119,7 @@ texts! {
         "Kayıtlı ilerleme daha yeni bir sürüme ait; bu oturumda kayıt yapılmaz.";
     SAVE_FAILED: "Progress cannot be saved on this device.", "İlerleme bu cihaza kaydedilemiyor.";
     QUIZ_CLOSE: "Close summary", "Özeti kapat";
-    QUIZ_SOURCE: "Questions come from the open systems.", "Sorular açık sistemlerden gelir.";
+    QUIZ_SOURCE: "Questions come from the open systems and the chosen region.", "Sorular açık sistemlerden ve seçili bölgeden gelir.";
     QUIZ_FIND: "Find the named structure", "Adı verilen yapıyı bul";
     QUIZ_NAME: "Name the marked structure", "İşaretli yapının adını seç";
     CORRECT: "Correct", "Doğru";
@@ -149,6 +166,28 @@ pub fn system(s: System, lang: Lang) -> &'static str {
         System::Endocrine => ENDOCRINE,
         System::Integumentary => INTEGUMENTARY,
         System::Other => OTHER,
+    }
+    .get(lang)
+}
+
+pub fn tab(t: Tab, lang: Lang) -> &'static str {
+    match t {
+        Tab::Explore => TAB_EXPLORE,
+        Tab::Study => TAB_STUDY,
+        Tab::Quiz => TAB_QUIZ,
+    }
+    .get(lang)
+}
+
+/// `None`: bütün beden.
+pub fn region(r: Option<Region>, lang: Lang) -> &'static str {
+    match r {
+        None => REGION_ALL,
+        Some(Region::HeadNeck) => REGION_HEAD,
+        Some(Region::Chest) => REGION_CHEST,
+        Some(Region::Abdomen) => REGION_ABDOMEN,
+        Some(Region::Arm) => REGION_ARM,
+        Some(Region::Leg) => REGION_LEG,
     }
     .get(lang)
 }

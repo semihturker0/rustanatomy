@@ -9,7 +9,7 @@ use crate::data;
 use crate::font;
 use crate::hair::HairView;
 use crate::layers::Layers;
-use crate::picking::{Hidden, Selection, SkinXRay, ViewMode};
+use crate::picking::{Hidden, RegionView, Selection, SkinXRay, ViewMode};
 use crate::quiz::Quiz;
 use bevy::prelude::*;
 use bevy::window::RequestRedraw;
@@ -49,6 +49,7 @@ fn keep_awake(
     skin: Res<SkinXRay>,
     hidden: Res<Hidden>,
     hair: Res<HairView>,
+    region: Res<RegionView>,
     time: Res<Time<Real>>,
     mut settle: Local<Settle>,
     mut redraw: MessageWriter<RequestRedraw>,
@@ -64,7 +65,8 @@ fn keep_awake(
         || mode.is_changed()
         || skin.is_changed()
         || hidden.is_changed()
-        || hair.is_changed();
+        || hair.is_changed()
+        || region.is_changed();
     if settle.next(busy, time.delta_secs()) {
         redraw.write(RequestRedraw);
     }

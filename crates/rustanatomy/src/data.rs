@@ -4,6 +4,7 @@
 
 use crate::hair::Hair;
 use crate::text::{self, Text};
+use anatomy_core::region::{self, Region};
 use anatomy_core::search::SearchIndex;
 use anatomy_core::{Body, FmaId, Lang, System, Term, TermTable};
 use bevy::asset::{io::Reader, AssetLoader, LoadContext};
@@ -15,7 +16,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Deserialize)]
 pub struct PartInfo {
     pub fma: String,
-    /// İngilizce ad; yalnız kılları tanımak için. Gösterilen adlar terms.json'dan gelir.
+    /// İngilizce ad; yalnız kılları ve bölgeyi bulmak için. Gösterilen adlar terms.json'dan gelir.
     #[serde(default)]
     pub name: Option<String>,
     pub system: String,
@@ -57,11 +58,32 @@ pub struct Parts {
     counts: HashMap<(Body, System), usize>,
     bounds: HashMap<Body, (Vec3, Vec3)>,
     hairs: HashMap<String, Hair>,
+    regions: HashMap<String, Region>,
 }
 
 impl Parts {
     pub(crate) fn new(list: Vec<PartInfo>) -> Self {
         let mut parts = Parts::default();
+        for body in Body::ALL {
+            let (ids, shapes): (Vec<&str>, Vec<region::Shape>) = list
+                .iter()
+                .filter(|p| p.body() == body)
+                .filter_map(|p| {
+                    let shape = region::Shape {
+                        name: p.name.as_deref().unwrap_or_default(),
+                        system: System::from_stem(&p.system)?,
+                        min: p.min,
+                        max: p.max,
+                    };
+                    Some((p.fma.as_str(), shape))
+                })
+                .unzip();
+            for (id, r) in ids.into_iter().zip(region::assign(&shapes)) {
+                if let Some(r) = r {
+                    parts.regions.insert(id.to_owned(), r);
+                }
+            }
+        }
         for p in list {
             if let Some(s) = System::from_stem(&p.system) {
                 *parts.counts.entry((p.body(), s)).or_default() += 1;
@@ -103,6 +125,28 @@ impl Parts {
         self.hairs
             .iter()
             .any(|(id, h)| *h == hair && self.get(id).is_some_and(|p| p.body() == body))
+    }
+
+    /// Yapının bölgesi; bütün bedeni kaplayanda (deri) yok.
+    pub fn region(&self, id: &str) -> Option<Region> {
+        self.regions.get(id).copied()
+    }
+
+    /// Seçili bölge bu yapıyı gizliyor mu?
+    pub fn outside(&self, view: Option<Region>, id: &str) -> bool {
+        view.is_some_and(|r| self.region(id) != Some(r))
+    }
+
+    /// Bölgenin kemiklerinin sınır kutusu (kamera için); bölge yoksa bütün beden.
+    pub fn bounds_of(&self, body: Body, view: Option<Region>) -> Option<(Vec3, Vec3)> {
+        if view.is_none() {
+            return self.bounds(body);
+        }
+        self.values()
+            .filter(|p| p.body() == body && p.system == System::Skeletal.file_stem())
+            .filter(|p| !self.outside(view, &p.fma))
+            .map(|p| (Vec3::from(p.min), Vec3::from(p.max)))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
     /// Bedenin sınır kutusu.
@@ -256,5 +300,25 @@ impl<A: Asset> AssetLoader for JsonLoader<A> {
 
     fn extensions(&self) -> &[&str] {
         &["json"]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gerçek varlıklarda bölgeleri yazdırır (gözle denetim için):
+    /// `cargo test -p rustanatomy -- --ignored --nocapture bolgeler`.
+    #[test]
+    #[ignore]
+    fn gercek_veride_bolgeler() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/parts.json");
+        let list: Vec<PartInfo> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let parts = Parts::new(list.clone());
+        for p in &list {
+            let r = parts.region(&p.fma).map_or("-", Region::code);
+            let name = p.name.as_deref().unwrap_or_default();
+            println!("{}\t{r}\t{}\t{name}", p.body().code(), p.system);
+        }
     }
 }
