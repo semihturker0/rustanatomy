@@ -12,6 +12,8 @@ Uygulamada ("Hakkında" ekranı) ve dağıtılan her pakette gösterilecek atıf
   BodyParts3D: 3D structure database for anatomical concepts. Nucleic Acids Res. 2008. PMID: 18835852
 - CC BY 4.0 değişiklik belirtilmesini ister: "Modeller sistemlere ayrılmış, glTF'ye
   dönüştürülmüş ve sadeleştirilmiştir." notu eklenecek.
+- Sürüm 3.0 (2011-09-15; dbarchive.biosciencedbc.jp, README_e.html'de CC BY 4.0 okundu, 28 Ara 2026): 4.0'da bulunmayan 14 erkek gövde kası
+  (latissimus dorsi, rectus abdominis, internal oblique, transversus abdominis, quadratus lumborum, multifidus, pyramidalis). Atıf aynı; 4.0 bedenine taşındı, kadına da uyarlandı ve değiştirildi.
 
 ## Eklenirse
 

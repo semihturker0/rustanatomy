@@ -177,7 +177,7 @@ def sanal_kas():
 def main():
     beden, surum, cikti, *ek = sys.argv[1:]
     a = dict(AYAR[beden, surum], normal=14.0, itme=9.0, tur=12)
-    kok = os.path.join(KOK, "assets/models" + ("/female" if beden == "kadin" else ""))
+    kok = os.path.join(os.environ.get("RUSTANATOMY_MODELS") or os.path.join(KOK, "assets/models"), "female" if beden == "kadin" else "")  # aday model için başka klasör
     for e in ek:
         k, v = e.split("=")
         a[k] = type(a[k])(float(v))
