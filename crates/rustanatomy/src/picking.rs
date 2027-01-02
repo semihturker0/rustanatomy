@@ -14,7 +14,7 @@ use crate::hair::HairView;
 use crate::layers::Layers;
 use crate::quiz::Quiz;
 use anatomy_core::region::Region;
-use anatomy_core::System;
+use anatomy_core::{Body, System};
 use bevy::gltf::GltfMeshName;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::input::touch::Touches;
@@ -60,6 +60,23 @@ pub struct SkinXRay(pub bool);
 /// Tek tek gizlenen yapılar (kasları soymak için). Seçilen yapı gizliyse de görünür.
 #[derive(Resource, Default)]
 pub struct Hidden(pub HashSet<String>);
+
+impl Hidden {
+    /// Gösterilen bedende kaç yapı gizli? Öbür bedende gizlenenler orada kalır.
+    pub fn count(&self, parts: &Parts, body: Body) -> usize {
+        self.0.iter().filter(|id| of_body(parts, id, body)).count()
+    }
+
+    /// Yalnız gösterilen bedenin gizlilerini geri getir.
+    pub fn show_all(&mut self, parts: &Parts, body: Body) {
+        self.0.retain(|id| !of_body(parts, id, body));
+    }
+}
+
+/// Listede olmayan yapı her bedende sayılır: geri getirilemez kalmasın.
+fn of_body(parts: &Parts, id: &str, body: Body) -> bool {
+    parts.get(id).is_none_or(|p| p.body() == body)
+}
 
 /// Gösterilen bölge; `None` bütün beden. Dışındaki yapılar gizlenir ve sorulmaz.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -302,6 +319,32 @@ mod tests {
     use super::*;
     use crate::data::PartInfo;
     use crate::hair::Hair;
+
+    /// Erkekte gizlenen kas kadında "1 gizli" diye görünüyordu; orada basılınca erkekteki de açılıyordu.
+    #[test]
+    fn hidden_structures_belong_to_their_body() {
+        let part = |fma: &str, body: &str| PartInfo {
+            fma: fma.into(),
+            name: Some(fma.into()),
+            system: "muscular".into(),
+            body: body.into(),
+            parent: None,
+            files: Vec::new(),
+            min: [0.0; 3],
+            max: [0.1; 3],
+        };
+        let parts = Parts::new(vec![
+            part("M1", "male"),
+            part("M2", "male"),
+            part("F", "female"),
+        ]);
+        let mut hidden = Hidden(["M1", "M2", "F"].map(String::from).into());
+        assert_eq!(hidden.count(&parts, Body::Male), 2);
+        assert_eq!(hidden.count(&parts, Body::Female), 1);
+        hidden.show_all(&parts, Body::Female);
+        assert_eq!(hidden.count(&parts, Body::Female), 0);
+        assert_eq!(hidden.count(&parts, Body::Male), 2);
+    }
 
     #[test]
     fn turning_hair_off_drops_its_selection() {

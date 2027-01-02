@@ -5,8 +5,10 @@ use crate::data::{LoadProblems, Parts, Search, Terms};
 use crate::font;
 use crate::hair::{Hair, HairView};
 use crate::layers::{LayerState, Layers};
+use crate::lens;
 use crate::picking::{Hidden, RegionView, Selection, SkinXRay, ViewMode};
 use crate::quiz::{self, Quiz};
+use crate::status;
 use crate::store::Study;
 use crate::text;
 use anatomy_core::region::Region;
@@ -29,6 +31,10 @@ const NARROW: f32 = 600.0;
 /// Pencerenin başlığı ve kimliği.
 const PANEL: &str = "rustanatomy";
 const PANEL_WIDTH: f32 = 290.0;
+/// Panelin ekran kenarına ve modele bıraktığı boşluk.
+const GAP: f32 = 8.0;
+/// Dar ekranda quiz şeridi ekranın en çok bu kadarını kaplar; sığmayan kayar.
+const QUIZ_BAR_SHARE: f32 = 0.6;
 
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -111,7 +117,18 @@ impl Plugin for PanelPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(UiLang(Lang::En))
             .init_resource::<Tab>()
-            .add_systems(EguiPrimaryContextPass, side_panel);
+            .add_systems(
+                EguiPrimaryContextPass,
+                (show_selection_info, side_panel).chain(),
+            );
+    }
+}
+
+/// Bir yapı seçildi (modelde, Çalış listesinden ya da özetten): bilgisi Keşfet'te. Ayrı sistem olmalı: `side_panel`
+/// kendi yaptığı seçimi `is_changed` ile göremez, listeden seçince sekme değişmiyordu.
+fn show_selection_info(selection: Res<Selection>, quiz: Res<Quiz>, mut tab: ResMut<Tab>) {
+    if selection.is_changed() && selection.0.is_some() && !quiz.running() {
+        go_to_tab(&mut tab, Tab::Explore);
     }
 }
 
@@ -137,6 +154,9 @@ fn side_panel(
     mut search_box: Local<SearchBox>,
     mut styled: Local<bool>,
     mut was_narrow: Local<bool>,
+    mut status_open: Local<bool>,
+    mut shown: Local<Option<String>>,
+    mut quiz_height: Local<f32>,
     mut cams: Query<&mut OrbitCamera>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
@@ -146,12 +166,10 @@ fn side_panel(
     }
     let mut act = Actions::default();
     let free = cams.single().is_ok_and(|c| c.free);
-    // Modelde bir yapıya tıklandı (ya da özetten seçildi): bilgisi Keşfet'te.
-    if scene.selection.is_changed() && scene.selection.0.is_some() && !quiz.running() {
-        go_to_tab(&mut tab, Tab::Explore);
-    }
 
     let screen = ctx.content_rect();
+    // Kamera bütün pencereye çizer; `screen` telefonda çentik payını dışarıda bırakabilir.
+    let window = ctx.viewport_rect();
     // Dar ekranda (telefon) panel kapanır: önce model görünsün. Ekran boyutu ilk karede bilinmeyebilir, telefon
     // dönünce de değişir: yalnız geçiş anında uygulanır, sonrası kullanıcının.
     let window_id = egui::Id::new(PANEL);
@@ -163,10 +181,17 @@ fn side_panel(
         state.set_open(!narrow);
         state.store(ctx);
     }
+    if narrow && quiz.running() {
+        let lang = scene.lang.0;
+        let bar = quiz_bar(ctx, screen, &mut quiz, &atlas.terms, lang, &mut quiz_height);
+        set_free_area(&mut cams, free_area(window, Cover::Below(bar.top())));
+        return Ok(());
+    }
+    *quiz_height = 0.0;
     // Köşeye sabit, katlanabilir pencere.
     egui::Window::new(PANEL)
         .id(window_id)
-        .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
+        .anchor(egui::Align2::LEFT_TOP, [GAP, GAP])
         .resizable(false)
         // İçerik kısaysa pencere yine küçülür; verilmezse egui ~400 noktada kesiyor.
         .default_height(screen.height())
@@ -191,51 +216,159 @@ fn side_panel(
             ui.separator();
             // Sekmeler yerinde durur, yalnız altı kayar. Pay: başlık, dil, sekmeler ve kenarlar.
             let height = (screen.height() - 170.0).max(80.0);
-            egui::ScrollArea::vertical()
+            let mut scroll = egui::ScrollArea::vertical()
                 .id_salt(tab.code())
-                .max_height(height)
-                .show(ui, |ui| {
-                    if quiz.running() {
-                        quiz::round_ui(ui, &mut quiz, &atlas.terms, lang);
-                    } else {
-                        match *tab {
-                            Tab::Explore => {
-                                if scene.selection.0.is_some() {
-                                    selection_ui(ui, &atlas, &mut scene, lang, &mut act);
-                                    ui.separator();
-                                }
-                                search_ui(ui, &atlas, &scene, &mut search_box, lang, &mut act);
+                .max_height(height);
+            if *tab == Tab::Explore
+                && !quiz.running()
+                && newly_shown(&mut shown, &scene.selection.0)
+            {
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
+            scroll.show(ui, |ui| {
+                if quiz.running() {
+                    quiz::round_ui(ui, &mut quiz, &atlas.terms, lang);
+                } else {
+                    match *tab {
+                        Tab::Explore => {
+                            if scene.selection.0.is_some() {
+                                selection_ui(ui, &atlas, &mut scene, lang, &mut act);
                                 ui.separator();
-                                scope_ui(ui, &scene, lang, &mut act);
-                                skin_ui(ui, &atlas, &mut scene, lang);
-                                systems_ui(ui, &atlas, &mut scene, lang);
                             }
-                            Tab::Study | Tab::Quiz => {
-                                let id = quiz::outcome_ui(ui, &mut quiz, &atlas.terms, lang)
-                                    .or_else(|| {
-                                        scope_ui(ui, &scene, lang, &mut act);
-                                        ui.separator();
-                                        practice_tabs_ui(
-                                            ui, *tab, &atlas, &mut scene, &mut quiz, &mut study,
-                                            lang,
-                                        )
-                                    });
-                                if id.is_some() {
-                                    act.go_to = id;
-                                }
+                            search_ui(ui, &atlas, &scene, &mut search_box, lang, &mut act);
+                            ui.separator();
+                            scope_ui(ui, &scene, lang, &mut act);
+                            skin_ui(ui, &atlas, &mut scene, lang);
+                            systems_ui(ui, &atlas, &mut scene, lang);
+                        }
+                        Tab::Study | Tab::Quiz => {
+                            let id =
+                                quiz::outcome_ui(ui, &mut quiz, &atlas.terms, lang).or_else(|| {
+                                    scope_ui(ui, &scene, lang, &mut act);
+                                    ui.separator();
+                                    practice_tabs_ui(
+                                        ui, *tab, &atlas, &mut scene, &mut quiz, &mut study, lang,
+                                    )
+                                });
+                            if id.is_some() {
+                                act.go_to = id;
                             }
                         }
                     }
-                    ui.separator();
-                    view_ui(ui, free, lang, &mut act);
-                    footer(ui, scene.layers.body(), free, lang);
-                });
+                }
+                ui.separator();
+                view_ui(ui, free, lang, &mut act);
+                footer(ui, scene.layers.body(), free, lang);
+                if !quiz.running() {
+                    let label = format!("{} ({} alpha)", text::STATUS.get(lang), status::VERSION);
+                    if ui.button(label).clicked() {
+                        *status_open = true;
+                    }
+                }
+            });
         });
+
+    let collapsing = window_id.with("collapsing");
+    let open = CollapsingState::load(ctx, collapsing).is_none_or(|s| s.is_open());
+    if narrow && !open {
+        if let Some(id) = &scene.selection.0 {
+            if name_strip(ctx, screen, atlas.terms.name(id, scene.lang.0).0) {
+                let mut state = CollapsingState::load_with_default_open(ctx, collapsing, true);
+                state.set_open(true);
+                state.store(ctx);
+            }
+        }
+    }
+    let cover = if open && !narrow {
+        Cover::Left(screen.left() + GAP + PANEL_WIDTH)
+    } else {
+        Cover::Nothing
+    };
+    set_free_area(&mut cams, free_area(window, cover));
+
+    status::window(ctx, &mut status_open, &atlas.parts, scene.lang.0);
 
     if let Ok(mut cam) = cams.single_mut() {
         apply(act, &atlas, &mut scene, &mut cam);
     }
     Ok(())
+}
+
+/// Panelin modeli örttüğü yer.
+#[derive(Clone, Copy)]
+enum Cover {
+    /// Panel kapalı ya da dar ekranda bütün genişliği kaplıyor: pay bırakılmaz.
+    Nothing,
+    /// Soldaki panelin sağ kenarı.
+    Left(f32),
+    /// Alttaki şeridin üst kenarı.
+    Below(f32),
+}
+
+/// Modelin ortalanacağı boş alan, pencerenin oranı olarak. Panelin gerçek genişliği değil sabiti kullanılır: uzun bir
+/// ad paneli genişletince model her seçimde oynamasın.
+fn free_area(window: egui::Rect, cover: Cover) -> Rect {
+    let mut free = lens::WHOLE;
+    match cover {
+        Cover::Nothing => {}
+        Cover::Left(right) => free.min.x = ((right + GAP) / window.width()).min(0.8),
+        Cover::Below(top) => free.max.y = ((top - GAP) / window.height()).max(0.2),
+    }
+    free
+}
+
+/// Yalnız değişince yazılır: her yazma kamerayı değişmiş sayar.
+fn set_free_area(cams: &mut Query<&mut OrbitCamera>, free: Rect) {
+    for mut cam in cams {
+        if cam.free_area != free {
+            cam.free_area = free;
+        }
+    }
+}
+
+/// Dar ekranda quiz: yalnız soru, altta; yapı üstteki boş alanda görünür. Kapladığı yeri döndürür.
+/// `height`: tur boyunca erişilen en büyük yükseklik; şerit kısalmaz, model her soruda yer değiştirmez.
+fn quiz_bar(
+    ctx: &egui::Context,
+    screen: egui::Rect,
+    quiz: &mut Quiz,
+    terms: &Terms,
+    lang: Lang,
+    height: &mut f32,
+) -> egui::Rect {
+    egui::Area::new(egui::Id::new("quiz bar"))
+        .anchor(egui::Align2::LEFT_BOTTOM, [GAP, -GAP])
+        .show(ctx, |ui| {
+            let frame = egui::Frame::window(ui.style());
+            let margin = frame.total_margin().sum().x;
+            let tallest = screen.height() * QUIZ_BAR_SHARE;
+            frame.show(ui, |ui| {
+                ui.set_width(screen.width() - 2.0 * GAP - margin);
+                egui::ScrollArea::vertical()
+                    .max_height(tallest)
+                    // Yoksa egui şeridin önceki yüksekliğini sınır sayar ve şıklar kayan dar bir aralıkta kalır.
+                    .min_scrolled_height(tallest)
+                    .show(ui, |ui| {
+                        ui.set_min_height(*height);
+                        quiz::round_ui(ui, quiz, terms, lang);
+                        *height = ui.min_rect().height();
+                    });
+            });
+        })
+        .response
+        .rect
+}
+
+/// Dar ekranda panel kapalıyken seçilen yapının adı; basılınca `true` (panel açılır).
+fn name_strip(ctx: &egui::Context, screen: egui::Rect, name: &str) -> bool {
+    egui::Area::new(egui::Id::new("name strip"))
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -GAP])
+        .show(ctx, |ui| {
+            ui.set_max_width(screen.width() - 2.0 * GAP);
+            let text = egui::RichText::new(name).size(17.0);
+            ui.add(egui::Button::new(text).wrap()).clicked()
+        })
+        .inner
 }
 
 /// Parmakla basılabilecek büyüklükte düğmeler; yavaş karede tıklama kaybolmasın.
@@ -247,6 +380,16 @@ fn set_style(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(6.0, 6.0);
         s.spacing.icon_width = 18.0;
     });
+}
+
+/// Başka bir yapı mı seçildi? Seçilenin adı Keşfet'in en üstünde: liste aşağı kaydırılmışken modele tıklanınca
+/// ad görünmüyordu, o an başa dönülür.
+fn newly_shown(shown: &mut Option<String>, now: &Option<String>) -> bool {
+    if shown == now {
+        return false;
+    }
+    shown.clone_from(now);
+    now.is_some()
 }
 
 /// Yalnız değer değişince yazılır (bkz. `Scene`).
@@ -373,10 +516,11 @@ fn skin_ui(ui: &mut egui::Ui, atlas: &Atlas, scene: &mut Scene, lang: Lang) {
             }
         }
     });
-    if !scene.hidden.0.is_empty() {
-        let label = format!("{} ({})", text::SHOW_HIDDEN.get(lang), scene.hidden.0.len());
+    let hidden = scene.hidden.count(&atlas.parts, now);
+    if hidden > 0 {
+        let label = format!("{} ({hidden})", text::SHOW_HIDDEN.get(lang));
         if ui.button(label).clicked() {
-            scene.hidden.0.clear();
+            scene.hidden.show_all(&atlas.parts, now);
         }
     }
 }
@@ -472,6 +616,15 @@ fn origin(id: &str) -> Option<(text::Text, bool)> {
     }
 }
 
+/// Kimlik ve kaynak dosya sayısı. Sonradan eklenen kasların OBJ kaydı yok: "0 OBJ" yapı boşmuş gibi okunuyordu.
+fn code_line(id: &str, files: usize) -> String {
+    if files == 0 {
+        id.to_owned()
+    } else {
+        format!("{id} · {files} OBJ")
+    }
+}
+
 fn selection_ui(
     ui: &mut egui::Ui,
     atlas: &Atlas,
@@ -513,7 +666,7 @@ fn selection_ui(
             }
         }
     }
-    ui.small(format!("{id} · {} OBJ", part.map_or(0, |p| p.files.len())));
+    ui.small(code_line(&id, part.map_or(0, |p| p.files.len())));
     ui.horizontal(|ui| {
         if ui.button(text::FOCUS.get(lang)).clicked() {
             act.go_to = Some(id.clone());
@@ -626,9 +779,8 @@ fn apply(act: Actions, atlas: &Atlas, scene: &mut Scene, cam: &mut Mut<OrbitCame
         if scene.hidden.0.contains(&id) {
             scene.hidden.0.remove(&id);
         }
-        if scene.selection.0.as_ref() != Some(&id) {
-            scene.selection.0 = Some(id);
-        }
+        // Zaten seçiliyse de yazılır: listeden yeniden seçilince Keşfet açılsın (`show_selection_info`).
+        scene.selection.0 = Some(id);
     }
 }
 
@@ -642,5 +794,102 @@ fn show_region(atlas: &Atlas, scene: &Scene, cam: &mut Mut<OrbitCamera>) {
     let body = scene.layers.body();
     if let Some((min, max)) = atlas.parts.bounds_of(body, scene.region.0) {
         cam.show_body(min, max);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Çalış listesinden seçim panelin kendi sisteminde yapılır; sekme yine de Keşfet'e geçmeli, sonra orada zorla
+    /// tutulmamalı.
+    #[test]
+    fn selecting_from_the_panel_opens_explore_once() {
+        #[derive(Resource)]
+        struct Pick(Option<String>);
+        fn panel_stand_in(mut pick: ResMut<Pick>, mut selection: ResMut<Selection>) {
+            if let Some(id) = pick.0.take() {
+                selection.0 = Some(id);
+            }
+        }
+        let mut app = App::new();
+        app.init_resource::<Selection>()
+            .init_resource::<Quiz>()
+            .insert_resource(Tab::Study)
+            .insert_resource(Pick(None))
+            .add_systems(Update, (show_selection_info, panel_stand_in).chain());
+        app.update();
+        assert_eq!(*app.world().resource::<Tab>(), Tab::Study);
+        app.world_mut().resource_mut::<Pick>().0 = Some("FMA13358".into());
+        app.update();
+        app.update();
+        assert_eq!(*app.world().resource::<Tab>(), Tab::Explore);
+        // Seçim dururken kullanıcı Çalış'a dönebilir.
+        *app.world_mut().resource_mut::<Tab>() = Tab::Study;
+        app.update();
+        assert_eq!(*app.world().resource::<Tab>(), Tab::Study);
+    }
+
+    /// Başa bir kez dönülür; sonra kullanıcı kaydırabilmeli.
+    #[test]
+    fn list_returns_to_the_top_once_per_selection() {
+        let mut shown = None;
+        let (a, b) = (Some("A".to_owned()), Some("B".to_owned()));
+        assert!(!newly_shown(&mut shown, &None));
+        assert!(newly_shown(&mut shown, &a));
+        assert!(!newly_shown(&mut shown, &a));
+        assert!(newly_shown(&mut shown, &b));
+        assert!(!newly_shown(&mut shown, &None));
+        assert!(newly_shown(&mut shown, &b));
+    }
+
+    #[test]
+    fn model_is_centred_where_the_panel_is_not() {
+        let screen = |w, h| egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
+        let desktop = free_area(screen(1280.0, 720.0), Cover::Left(298.0));
+        assert!(desktop.min.x * 1280.0 > 298.0 && desktop.max == Vec2::ONE);
+        let phone = free_area(screen(390.0, 780.0), Cover::Below(430.0));
+        assert!(phone.min == Vec2::ZERO && phone.max.y * 780.0 < 430.0);
+        // Şerit bütün ekranı kaplasa da izdüşüm bozulmaz.
+        assert!(free_area(screen(390.0, 300.0), Cover::Below(0.0)).height() > 0.1);
+        let closed = free_area(screen(390.0, 780.0), Cover::Nothing);
+        assert_eq!(closed, lens::WHOLE);
+    }
+
+    /// Telefonda soru, dört şık ve düğmeler kaydırmadan görünür (şerit önce kısa kalıyordu); üstte modele yer kalır.
+    #[test]
+    fn phone_quiz_bar_shows_everything_and_leaves_room() {
+        let ctx = egui::Context::default();
+        set_style(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(390.0, 780.0));
+        let (mut quiz, terms) = quiz::sample("intervertebral disk of seventh thoracic vertebra");
+        let (mut height, mut bar) = (0.0, screen);
+        for frame in 0..8 {
+            if frame == 4 {
+                quiz::answer_wrong(&mut quiz); // şerit önce "hazırlanıyor" için kısaydı
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let lang = Lang::Tr;
+                bar = quiz_bar(ui.ctx(), screen, &mut quiz, &terms, lang, &mut height);
+            });
+            output.textures_delta.clear(); // çizilmeyecek
+        }
+        assert!(height > 200.0, "boş çizildi: {height}");
+        assert!(
+            height < screen.height() * QUIZ_BAR_SHARE,
+            "kayıyor: {height}"
+        );
+        assert!(bar.height() >= height, "{bar} içine {height} sığmıyor");
+        assert!(bar.top() > 300.0 && screen.contains_rect(bar), "{bar}");
+    }
+
+    #[test]
+    fn missing_source_files_are_not_shown_as_zero() {
+        assert_eq!(code_line("FMA13359", 0), "FMA13359");
+        assert_eq!(code_line("FMA13337", 1), "FMA13337 · 1 OBJ");
     }
 }

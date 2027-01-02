@@ -16,8 +16,10 @@
 //! Neden kendimiz: bevy 0.20'nin `pan_orbit_camera`'sı ayrı bir giriş eklentisi istiyor ve
 //! dokunmatik desteklemiyor; hedef cihazların çoğu telefon.
 
+use crate::lens::{Lens, WHOLE};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::input::touch::Touches;
+use bevy::picking::backend::HitData;
 use bevy::picking::pointer::{PointerId, PointerInteraction};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -130,7 +132,9 @@ pub struct OrbitCamera {
     pub free: bool,
     /// Uzaklaşınca dönülen yer: bedenin ortası ve bütün bedeni gösteren mesafe.
     home: (Vec3, f32),
-    /// Görüş açısının yarısı (yatay, dikey), radyan; pencere değişince güncellenir.
+    /// Panelin örtmediği alan (pencerenin oranı): yapılar bunun ortasında gösterilir. Paneli çizen yazar.
+    pub free_area: Rect,
+    /// Boş alanın görüş açısının yarısı (yatay, dikey), radyan; pencere ya da alan değişince güncellenir.
     half_fov: Vec2,
     /// Ekrandaki görünüm; ilk karede doğrudan hedefe oturur.
     shown: Option<View>,
@@ -148,6 +152,7 @@ impl OrbitCamera {
             distance,
             free: true,
             home: (target, distance),
+            free_area: WHOLE,
             half_fov: Vec2::splat(PI / 8.0),
             shown: None,
             drawn: None,
@@ -194,6 +199,16 @@ impl OrbitCamera {
         }
     }
 
+    #[cfg(test)]
+    pub fn goal_transform(&self) -> Transform {
+        self.goal().transform()
+    }
+
+    #[cfg(test)]
+    pub fn set_half_fov(&mut self, half: Vec2) {
+        self.half_fov = half;
+    }
+
     fn view(&self) -> View {
         self.shown.unwrap_or_else(|| self.goal())
     }
@@ -213,14 +228,14 @@ impl OrbitCamera {
     }
 
     /// Serbest dolaşmada sürükleme: `pivot` çevresinde dön.
-    fn orbit_around(&mut self, pixels: Vec2, pivot: Vec3) {
+    pub(crate) fn orbit_around(&mut self, pixels: Vec2, pivot: Vec3) {
         let (yaw, pitch) = (-pixels.x * ORBIT_SPEED, -pixels.y * ORBIT_SPEED);
         self.both(|v| v.turn_around(pivot, yaw, pitch));
     }
 
     /// Serbest dolaşmada tekerlek. `aim`: imlecin gösterdiği nokta (yüzey ya da boşluk). Adım ona uzaklıkla
     /// orantılıdır; yüzeye dayanınca küçük sabit adımla içinden geçilir. Uzaklaşma aynı doğru üzerinde geri gider.
-    fn travel(&mut self, factor: f32, aim: Vec3) {
+    pub(crate) fn travel(&mut self, factor: f32, aim: Vec3) {
         // Kamera yolda olabilir: uzaklık varılacak yerden ölçülür.
         let mut goal = self.goal();
         let depth = goal.depth(aim);
@@ -272,8 +287,8 @@ impl OrbitCamera {
         }
     }
 
-    /// `height`: görüntü alanının piksel yüksekliği. Hedef düzlemindeki nokta imleci birebir izler.
-    fn pan(&mut self, pixels: Vec2, height: f32, fov: f32) {
+    /// `height`: boş alanın piksel yüksekliği; `fov` onun içindir. Hedef düzlemindeki nokta imleci birebir izler.
+    pub(crate) fn pan(&mut self, pixels: Vec2, height: f32, fov: f32) {
         let view = self.view();
         let per_pixel = 2.0 * view.distance * (fov / 2.0).tan() / height.max(1.0);
         let delta = view.rotation() * Vec3::new(-pixels.x, pixels.y, 0.0) * per_pixel;
@@ -344,6 +359,7 @@ fn orbit_input(
     touches: Res<Touches>,
     windows: Query<&Window, With<PrimaryWindow>>,
     pointers: Query<(&PointerId, &PointerInteraction)>,
+    meshes: Query<(), With<Mesh3d>>,
     mut cams: Query<(&mut OrbitCamera, &Camera, &GlobalTransform, &Projection)>,
     // İki parmak basıldığı andaki yüzey derinliği; hareket boyunca aynı kalır.
     mut pinch_depth: Local<Option<f32>>,
@@ -353,11 +369,9 @@ fn orbit_input(
     let Ok((mut cam, camera, transform, projection)) = cams.single_mut() else {
         return;
     };
-    let height = camera.logical_viewport_size().map_or(1.0, |s| s.y);
-    let fov = match projection {
-        Projection::Perspective(p) => p.fov,
-        _ => PI / 4.0,
-    };
+    let (share, fov) =
+        Lens::of(projection).map_or((1.0, PI / 4.0), |l| (l.free.height(), l.perspective.fov));
+    let height = camera.logical_viewport_size().map_or(1.0, |s| s.y) * share;
     let forward = *transform.forward();
     let depth_of = |p: Vec3| (p - transform.translation()).dot(forward);
     // İşaretçinin altındaki yüzeyin derinliği (seçim sistemi bu karede ışın yolladıysa).
@@ -365,7 +379,7 @@ fn orbit_input(
         pointers
             .iter()
             .filter(|(id, _)| want(id))
-            .filter_map(|(_, hits)| hits.get_nearest_hit()?.1.position)
+            .filter_map(|(_, hits)| nearest_surface(hits, |e| meshes.contains(e)))
             .map(depth_of)
             .min_by(f32::total_cmp)
     };
@@ -451,6 +465,12 @@ fn orbit_input(
     }
 }
 
+/// İşaretçinin altındaki en yakın model noktası. Bevy pencerenin kendisini de isabet sayar ve yerini piksel olarak
+/// verir; boşlukta o nokta dünyada sanılınca kamera metrelerce uzağa kaçıyordu.
+fn nearest_surface(hits: &[(Entity, HitData)], is_mesh: impl Fn(Entity) -> bool) -> Option<Vec3> {
+    hits.iter().find(|(e, _)| is_mesh(*e))?.1.position
+}
+
 /// Boşluğa doğru yakınlaşmada `VOID_NEAR`da durduran çarpan; uzaklaşma serbesttir.
 fn void_factor(factor: f32, distance: f32) -> f32 {
     if factor < 1.0 {
@@ -501,9 +521,14 @@ fn apply_view(
     mut cams: Query<(&mut OrbitCamera, &mut Transform, &mut Projection)>,
 ) {
     for (mut cam, mut transform, mut projection) in &mut cams {
-        if let Projection::Perspective(p) = &*projection {
-            let half = p.fov / 2.0;
-            let half = Vec2::new((half.tan() * p.aspect_ratio).atan(), half);
+        // Yalnız gerçekten değişince yazılır: her yazma izdüşümü değişmiş sayar.
+        if Lens::of(&projection).is_some_and(|l| l.free != cam.free_area) {
+            if let Some(l) = Lens::of_mut(&mut projection) {
+                l.free = cam.free_area;
+            }
+        }
+        if let Some(lens) = Lens::of(&projection) {
+            let half = lens.half_fov();
             if half.x > 0.0 && half.distance(cam.half_fov) > 1e-4 {
                 cam.half_fov = half;
             }
@@ -529,9 +554,9 @@ fn apply_view(
         cam.drawn = Some(next);
         *transform = next.transform();
         let near = (next.distance * NEAR_RATIO).clamp(NEAR_RANGE.0, NEAR_RANGE.1);
-        if let Projection::Perspective(p) = &mut *projection {
-            p.near = near;
-            p.near_clip_plane.w = -near;
+        if let Some(l) = Lens::of_mut(&mut projection) {
+            l.perspective.near = near;
+            l.perspective.near_clip_plane.w = -near;
         }
     }
 }
@@ -635,6 +660,23 @@ mod tests {
         assert!((c.distance - VOID_NEAR).abs() < 0.01, "{}", c.distance);
         assert_eq!(void_factor(0.85, 0.05), 1.0); // zaten yakınsa yerinde kalır
         assert!(void_factor(1.2, 0.05) > 1.0); // geri çıkış serbest
+    }
+
+    /// Boşlukta yalnız pencere isabeti vardır (piksel konumlu): yüzey sayılmaz.
+    #[test]
+    fn window_hit_is_not_a_surface() {
+        let hit = |e: u32, at| {
+            let e = Entity::from_raw_u32(e).unwrap();
+            (e, HitData::new(e, 0.0, Some(at), None))
+        };
+        let (window, bone) = (hit(1, Vec3::new(400.0, 300.0, 0.0)), hit(2, HOME));
+        let is_mesh = |e| e == bone.0;
+        assert_eq!(
+            nearest_surface(std::slice::from_ref(&window), is_mesh),
+            None
+        );
+        let both = [window.clone(), bone.clone()];
+        assert_eq!(nearest_surface(&both, is_mesh), Some(HOME));
     }
 
     #[test]
@@ -746,7 +788,7 @@ mod tests {
             .add_systems(Update, apply_view);
         let id = app
             .world_mut()
-            .spawn((cam(), Transform::default(), Projection::default()))
+            .spawn((cam(), Transform::default(), Lens::projection()))
             .id();
         app.update();
         let at = |app: &App| *app.world().get::<Transform>(id).unwrap();

@@ -34,6 +34,39 @@ texts! {
     TAB_QUIZ: "Quiz", "Quiz";
     HELP: "How to move", "Nasıl gezilir";
     SOURCES: "Sources (CC BY 4.0)", "Kaynaklar (CC BY 4.0)";
+    STATUS: "Project status", "Proje durumu";
+    STATUS_INTRO: "This is an alpha: it is meant for trying out and must not be used for medical decisions.",
+        "Bu bir alfa sürümüdür: denemek içindir, tıbbi karar için kullanılmaz.";
+    STATUS_DONE: "Done", "Biten";
+    STATUS_PARTIAL: "Works, with known flaws", "Çalışıyor, bilinen kusuru var";
+    STATUS_TODO: "To do", "Kalan";
+    DONE_BODIES: "Two bodies: {male} structures in the male, {female} in the female",
+        "İki beden: erkekte {male}, kadında {female} yapı";
+    DONE_EXPLORE: "Exploring: search, systems, body regions, hiding, X-ray, free movement",
+        "Keşif: arama, sistemler, vücut bölgeleri, gizleme, X-ray, serbest dolaşma";
+    DONE_QUIZ: "Two kinds of quiz; missed structures are asked again and can be practised separately",
+        "İki tür quiz; yanlış bilinen yeniden sorulur ve ayrıca çalışılır";
+    DONE_PROGRESS: "Progress is kept on the device; no account", "İlerleme cihazda saklanır; hesap gerekmez";
+    DONE_SKIN: "Skin: no muscle, vessel or bone sticks out in our measurements",
+        "Deri: ölçümümüzde deriden taşan kas, damar ya da kemik yok";
+    PARTIAL_BONE: "Muscles enter the bone in places: about 7% of muscle points in the male and 9% in the female are more than 2 mm inside (measured in December 2026)",
+        "Kaslar yer yer kemiğe giriyor: kas noktalarının erkekte yaklaşık %7'si, kadında %9'u 2 mm'den derinde (Aralık 2026 ölçümü)";
+    PARTIAL_ADAPTED: "Female: {adapted} of {muscles} muscles are adapted from the male; the panel marks them as approximate",
+        "Kadın: {muscles} kasın {adapted} tanesi erkekten uyarlama; panelde \"yaklaşık\" yazar";
+    PARTIAL_MOUTH: "Female: gums and palate were rebuilt to fit the jaw, their thickness is representative; small gaps remain",
+        "Kadın: diş eti ve damak çeneye göre yeniden kuruldu, kalınlıkları temsili; küçük boşluklar kaldı";
+    PARTIAL_MISSING: "Missing muscles: chewing and facial muscles in both bodies",
+        "Eksik kaslar: iki bedende çiğneme ve yüz kasları";
+    PARTIAL_ORGANS: "Abdominal organs were shifted and slightly squeezed to make room for the added trunk muscles, more so in the female",
+        "Eklenen gövde kaslarına yer açmak için karın organları kaydırıldı ve biraz sıkıştı; kadında daha çok";
+    PARTIAL_REGION: "Body regions are assigned by the nearest bone, not by an anatomist",
+        "Vücut bölgeleri en yakın kemiğe göre belirlendi, uzman ayırmadı";
+    PARTIAL_NAMES: "Structure names are in English, partly in Japanese", "Yapı adları İngilizce, bir kısmı Japonca";
+    PARTIAL_DEVICES: "Not yet tried on real phones and tablets", "Gerçek telefon ve tablette henüz denenmedi";
+    TODO_EXPERT: "Review by an anatomist, and Turkish structure names", "Anatomi uzmanının denetimi ve Türkçe yapı adları";
+    TODO_FEMALE: "Female: hair, external genitals, areola colour", "Kadın: saç, dış genital bölge, areola rengi";
+    TODO_PLATFORMS: "Installable app: Windows first, then Android, Linux and macOS",
+        "Kurulan uygulama: önce Windows, sonra Android, Linux ve macOS";
     BODY: "Body:", "Beden:";
     MALE: "Male", "Erkek";
     FEMALE: "Female", "Kadın";

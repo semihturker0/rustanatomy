@@ -671,6 +671,48 @@ pub fn round_ui(ui: &mut egui::Ui, quiz: &mut Quiz, terms: &Terms, lang: Lang) {
     }
 }
 
+/// Testler için: sorusu henüz hazırlanan bir "adını seç" turu; bütün adlar `name` ile başlar.
+#[cfg(test)]
+pub fn sample(name: &str) -> (Quiz, Terms) {
+    let mut terms = Terms::default();
+    let items = (0..20u8)
+        .map(|i| {
+            let id = format!("T{i}");
+            let name = format!("{name} {}", char::from(b'a' + i));
+            let term = anatomy_core::Term {
+                name: name.clone(),
+                synonyms: Vec::new(),
+            };
+            terms
+                .0
+                .insert(anatomy_core::FmaId(id.clone()), Lang::En, term);
+            Item {
+                id,
+                name,
+                system: System::Skeletal,
+                parent: None,
+                center: [f32::from(i) * 0.1, 0.0, 0.0],
+            }
+        })
+        .collect();
+    let quiz = Quiz {
+        round: Round::new(Kind::Name, items, 1),
+        ..default()
+    };
+    (quiz, terms)
+}
+
+/// Testler için: soruyu sorar ve yanlış cevaplar.
+#[cfg(test)]
+pub fn answer_wrong(quiz: &mut Quiz) {
+    let round = quiz.round.as_mut().unwrap();
+    round.ask();
+    let question = round.question().unwrap();
+    let wrong = question.options.iter().find(|o| **o != question.target);
+    let wrong = wrong.unwrap().clone();
+    round.answer(&wrong);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

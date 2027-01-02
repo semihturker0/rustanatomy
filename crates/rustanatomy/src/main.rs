@@ -12,6 +12,7 @@ mod data;
 mod font;
 mod hair;
 mod layers;
+mod lens;
 mod panel;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod paths;
@@ -19,6 +20,7 @@ mod picking;
 mod quiz;
 #[cfg(not(target_arch = "wasm32"))]
 mod snapshot;
+mod status;
 mod store;
 mod text;
 mod wake;
@@ -167,6 +169,7 @@ fn spawn_camera(commands: &mut Commands, target: Option<bevy::camera::RenderTarg
     let mut cam = commands.spawn((
         Camera3d::default(),
         OrbitCamera::new(BODY_CENTER, 2.4),
+        lens::Lens::projection(),
         Transform::default(),
     ));
     if let Some(t) = target {
